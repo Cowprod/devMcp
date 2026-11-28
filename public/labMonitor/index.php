@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__.'/secure.php';
 use Cowprod\DevMcp\LabMonitor\Dashboard;
+use Cowprod\DevMcp\LabMonitor\History;
 if (($_SERVER['REQUEST_URI']??'')==='/lab-monitor/stream') {
     header('Content-Type: text/event-stream; charset=utf-8');
     header('X-Accel-Buffering: no');
@@ -18,6 +19,7 @@ if (($_SERVER['REQUEST_URI']??'')==='/lab-monitor/stream') {
     exit;
 }
 $rows=Dashboard::snapshot($aLabConfig);
+$historyEquipment=History::equipment($aLabConfig);
 require __DIR__.'/top.php';
 ?>
 <main class="container py-4">
@@ -34,5 +36,28 @@ require __DIR__.'/top.php';
         </div></article></div>
         <?php endforeach; ?>
     </div>
+    <section class="mt-4" aria-labelledby="historyTitle">
+        <h2 id="historyTitle" class="h4">Historique des mesures</h2>
+        <form id="labHistory" class="row g-2 mb-3">
+            <div class="col-12 col-md-7 input-group">
+                <label for="labHistoryEquipment" class="input-group-text">Équipement</label>
+                <select id="labHistoryEquipment" name="equipment" class="form-select">
+                    <?php foreach ($historyEquipment as $asset): ?>
+                    <option value="<?= htmlspecialchars(encrypt($asset['EQU_N_ID'],$aLabConfig['history_key'])) ?>">
+                        <?= htmlspecialchars($asset['EQU_CH_LABEL']??'Équipement sans nom', ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8') ?>
+                    </option>
+                    <?php endforeach; ?>
+                </select>
+                <label for="labHistoryPeriod" class="input-group-text">Période</label>
+                <select id="labHistoryPeriod" name="period" class="form-select">
+                    <option value="1h">1 heure</option>
+                    <option value="24h">24 heures</option>
+                    <option value="7d">7 jours</option>
+                </select>
+            </div>
+        </form>
+        <p id="labHistoryStatus" class="small" role="status"></p>
+        <div class="row g-3" id="labHistoryCharts"></div>
+    </section>
 </main>
 <?php require __DIR__.'/bottom.php';

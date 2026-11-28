@@ -1,0 +1,18 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+use Cowprod\DevMcp\LabMonitor\Retention;
+use Cowprod\DevMcp\LabMonitor\Store;
+
+require dirname(__DIR__).'/vendor/autoload.php';
+if (PHP_SAPI!=='cli' || $argc>2)
+    exit(2);
+try {
+    $config=require $argv[1]??'/etc/devmcp-admin/lab-monitor-retention.php';
+    $db=Store::connect($config,'telemetry_retention');
+    echo json_encode(Retention::run($db,time()),JSON_THROW_ON_ERROR).PHP_EOL;
+} catch (Throwable $error) {
+    fwrite(STDERR,'Lab Monitor rétention : '.$error->getMessage().PHP_EOL);
+    exit(1);
+}

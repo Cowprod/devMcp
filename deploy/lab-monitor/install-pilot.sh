@@ -89,6 +89,14 @@ PHP
     mv -T "$tmp" "$config"
 fi
 
+if [ ! -f /etc/devmcp-admin/lab-monitor-history.php ]; then
+    key_file=$(mktemp /etc/devmcp-admin/.lab-history.XXXXXXXX)
+    php -r 'echo "<?php return ".var_export(bin2hex(random_bytes(32)),true).";\n";' > "$key_file"
+    chown root:www-data "$key_file"
+    chmod 0640 "$key_file"
+    mv -T "$key_file" /etc/devmcp-admin/lab-monitor-history.php
+fi
+
 runuser -u www-data -- php "$release/bin/devmcp-lab-sample"
 ln -s "$release" "$pilot/.current.$$"
 mv -Tf "$pilot/.current.$$" "$pilot/current"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Agrégation et rétention de la télémétrie Lab Monitor
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Rétention de la télémétrie devMCP Lab Monitor
+After=mariadb.service
+
+[Service]
+Type=oneshot
+User=devmcp-lab-retention
+Group=devmcp-lab-retention
+UMask=0077
+NoNewPrivileges=true
+ExecStart=/usr/bin/php /opt/devmcp-lab-monitor/current/bin/devmcp-lab-retention

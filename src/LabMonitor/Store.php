@@ -35,7 +35,7 @@ final class Store
                 || $time<time()-86400 || $time>time()+15 || !is_array($metrics)
                 || array_diff(array_keys($metrics),self::METRICS)!==[])
                 throw new InvalidArgumentException('Mesure invalide');
-            $date = gmdate('Y-m-d H:i:s',$time);
+            $date = gmdate('Y-m-d H:i:s',$time).'.000000';
             $times[]=$date;
             foreach ($metrics as $key=>$value) {
                 if ((!is_int($value)&&!is_float($value)) || !is_finite((float)$value) || $value<0
@@ -80,6 +80,9 @@ final class Store
             $db=self::connect($config,'telemetry_write');
             $db->beginTransaction();
             try {
+                $watermark=Retention::watermark($db,true);
+                if (strcmp(min($times),$watermark)<0)
+                    throw new InvalidArgumentException('Mesure antérieure à la rétention brute');
                 $row=$db->prepare("INSERT INTO T_HEARTBEAT (HBT_N_EQU_ID,HBT_DT_SAMPLE,HBT_DT_RECEIVED) VALUES (?,?,UTC_TIMESTAMP(6))
                     ON DUPLICATE KEY UPDATE HBT_DT_RECEIVED=IF(VALUES(HBT_DT_SAMPLE)>HBT_DT_SAMPLE,VALUES(HBT_DT_RECEIVED),HBT_DT_RECEIVED),
                     HBT_DT_SAMPLE=GREATEST(HBT_DT_SAMPLE,VALUES(HBT_DT_SAMPLE))");
