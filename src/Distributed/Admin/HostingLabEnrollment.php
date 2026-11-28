@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Cowprod\DevMcp\Distributed\Admin;
 
 use InvalidArgumentException;
+use Cowprod\DevMcp\Project\CowprodProjectRegistry;
+use Cowprod\DevMcp\Project\CowprodDeploymentRegistry;
 use PDO;
 use RuntimeException;
 use Throwable;
@@ -31,7 +33,7 @@ final class HostingLabEnrollment
      *
      * @return array<string,mixed>
      */
-    public static function enroll(PDO $db, string $machineId): array
+    public static function enroll(PDO $db, string $machineId, ?CowprodProjectRegistry $projects = null, ?CowprodDeploymentRegistry $deployments = null): array
     {
         if (preg_match('/^[a-f0-9]{32}$/D', $machineId) !== 1
             || $machineId === str_repeat('0', 32)) {
@@ -72,21 +74,21 @@ final class HostingLabEnrollment
             $ports = [];
             $created = 0;
             $existing = 0;
-            $findProject = $db->prepare(
+            $findProject = $projects === null ? $db->prepare(
                 'SELECT repository_url FROM dm_project WHERE id = ? FOR UPDATE'
-            );
-            $createProject = $db->prepare(
+            ) : null;
+            $createProject = $projects === null ? $db->prepare(
                 'INSERT INTO dm_project (id, description, repository_url) VALUES (?, ?, ?)'
-            );
+            ) : null;
             $findDeployment = $db->prepare(
                 'SELECT id, workspace_path, enabled FROM dm_deployment '
                 . 'WHERE machine_id = ? AND project_id = ? FOR UPDATE'
             );
-            $createDeployment = $db->prepare(
+            $createDeployment = $deployments === null ? $db->prepare(
                 'INSERT INTO dm_deployment '
                 . '(id, machine_id, project_id, workspace_path, enabled) '
                 . 'VALUES (?, ?, ?, ?, 1)'
-            );
+            ) : null;
             $audit = $db->prepare(
                 "INSERT INTO dm_audit_event "
                 . "(actor, event_type, object_type, object_id, outcome) "
@@ -95,13 +97,18 @@ final class HostingLabEnrollment
             foreach (self::DEMOS as $runtime => $fixed) {
                 $project = $fixed['project'];
                 $workspace = '/srv/devmcp-hosting/' . $project;
-                $findProject->execute([$project]);
-                $row = $findProject->fetch(PDO::FETCH_ASSOC);
-                if ($row === false) {
-                    $createProject->execute([
-                        $project, 'Isolated devMcp hosting lab (' . $runtime . ')',
-                        self::REPOSITORY_URL,
-                    ]);
+                if ($projects === null) {
+                    $findProject->execute([$project]);
+                    $row = $findProject->fetch(PDO::FETCH_ASSOC) ?: null;
+                } else {
+                    $row = $projects->find($project);
+                }
+                if ($row === null) {
+                    $description = 'Isolated devMcp hosting lab (' . $runtime . ')';
+                    if ($projects === null)
+                        $createProject->execute([$project, $description, self::REPOSITORY_URL]);
+                    else
+                        $projects->create($project, $description, self::REPOSITORY_URL);
                     $audit->execute(['hosting_lab.project.create', 'project', $project]);
                 } elseif ($row['repository_url'] !== self::REPOSITORY_URL) {
                     throw new RuntimeException('Existing lab project has a different repository');
@@ -111,7 +118,10 @@ final class HostingLabEnrollment
                 $deployment = $findDeployment->fetch(PDO::FETCH_ASSOC);
                 if ($deployment === false) {
                     $id = bin2hex(random_bytes(16));
-                    $createDeployment->execute([$id, $machineId, $project, $workspace]);
+                    if ($deployments !== null)
+                        $deployments->create($id,$project,$machineId,$workspace,true);
+                    else
+                        $createDeployment->execute([$id, $machineId, $project, $workspace]);
                     $audit->execute(['hosting_lab.deployment.enable', 'deployment', $id]);
                     $created++;
                 } else {

@@ -89,8 +89,19 @@ try {
 
     if (isset($payload['agent_version'])) {
         $version=$payload['agent_version'];
-        if(str_ends_with($version,':inst1'))$db->prepare('UPDATE dm_machine SET agent_version=? WHERE id=?')->execute([$version,$machineId]);
-        else $db->prepare("UPDATE dm_machine SET agent_version=CASE WHEN agent_version=CONCAT(?,':inst1') THEN agent_version ELSE ? END WHERE id=?")->execute([$version,$version,$machineId]);
+        $history = \Cowprod\DevMcp\Project\CowprodRegistryHistory::agents($db,$config,'agent:'.$machineId);
+        if ($history !== null) {
+            $where = 'id=? AND NOT (BINARY agent_version <=> BINARY ?)';
+            $parameters = [$machineId,$version];
+            if (!str_ends_with($version,':inst1')) {
+                $where .= " AND NOT (BINARY agent_version <=> BINARY CONCAT(?,':inst1'))";
+                $parameters[] = $version;
+            }
+            $history->modifier('dm_machine','agent_version=?',[$version],$where,$parameters);
+        } else {
+            if(str_ends_with($version,':inst1'))$db->prepare('UPDATE dm_machine SET agent_version=? WHERE id=?')->execute([$version,$machineId]);
+            else $db->prepare("UPDATE dm_machine SET agent_version=CASE WHEN agent_version=CONCAT(?,':inst1') THEN agent_version ELSE ? END WHERE id=?")->execute([$version,$version,$machineId]);
+        }
     }
     $machineState = $db->prepare('SELECT status FROM dm_machine WHERE id=?');
     $machineState->execute([$machineId]);
@@ -109,7 +120,7 @@ try {
         }
         // REMOTE_ADDR is the connecting peer at the ZeroTier-only nginx
         // location, NOT an untrusted forwarded header or client-supplied URL.
-        (new VerifiedZeroTierAddress($db))->record(
+        (new VerifiedZeroTierAddress($db, $config))->record(
             $machineId, $reportedIp, (string) ($_SERVER['REMOTE_ADDR'] ?? '')
         );
         $response['zerotier_address_saved'] = true;

@@ -12,6 +12,15 @@ final class ThemeCatalogue
 {
     public function __construct(private readonly PDO $db) {}
 
+    public static function forRuntime(PDO $db, array $config, ?string $sActeur = null): self|CowprodThemeCatalogue
+    {
+        if (!array_key_exists('cowprod_themes', $config))
+            return new self($db);
+
+        $sActeur = CowprodPhpSocle::chargerPourCatalogue($config['cowprod_themes'], $sActeur);
+        return new CowprodThemeCatalogue($db, $sActeur);
+    }
+
     public function all(): array
     {
         $rows=$this->db->query('SELECT id,name,project,repository,preview,is_default FROM dm_theme ORDER BY is_default DESC,name')->fetchAll(PDO::FETCH_ASSOC);

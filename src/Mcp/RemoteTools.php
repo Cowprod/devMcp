@@ -18,27 +18,29 @@ use Mcp\Exception\ToolCallException;
  */
 final class RemoteTools
 {
-    public function __construct(private readonly PDO $db, private readonly string $sourceRoot = '/var/lib/devmcp/remote-sources',private readonly ?string $deploymentId=null) {}
+    public function __construct(private readonly PDO $db, private readonly string $sourceRoot = '/var/lib/devmcp/remote-sources',private readonly ?string $deploymentId=null, private readonly array $catalogueConfig=[]) {}
 
     public function forDeployment(string $project,string $id): self
     {
         $row=(new \Cowprod\DevMcp\Project\DeploymentRegistry($this->db))->get($id);
         if($row['project_id']!==$project)throw new InvalidArgumentException('Deployment belongs to another project');
-        return new self($this->db,$this->sourceRoot,$id);
+        return new self($this->db,$this->sourceRoot,$id,$this->catalogueConfig);
     }
 
-    public function themeCatalogue(): \Cowprod\DevMcp\Project\ThemeCatalogue
-    {return new \Cowprod\DevMcp\Project\ThemeCatalogue($this->db);}
+    public function themeCatalogue(): \Cowprod\DevMcp\Project\ThemeCatalogue|\Cowprod\DevMcp\Project\CowprodThemeCatalogue
+    {return \Cowprod\DevMcp\Project\ThemeCatalogue::forRuntime($this->db, $this->catalogueConfig);}
 
-    public function templateCatalogue(): \Cowprod\DevMcp\Project\TemplateCatalogue
-    {return new \Cowprod\DevMcp\Project\TemplateCatalogue($this->db);}
+    public function templateCatalogue(): \Cowprod\DevMcp\Project\TemplateCatalogue|\Cowprod\DevMcp\Project\CowprodTemplateCatalogue
+    {return \Cowprod\DevMcp\Project\TemplateCatalogue::forRuntime($this->db, $this->catalogueConfig);}
 
     public function deploymentService(): \Cowprod\DevMcp\Project\DeploymentService
-    {return new \Cowprod\DevMcp\Project\DeploymentService($this->db,'mcp-admin',$this->sourceRoot);}
+    {return new \Cowprod\DevMcp\Project\DeploymentService($this->db,'mcp-admin',$this->sourceRoot,
+        \Cowprod\DevMcp\Project\CowprodDeploymentRegistry::configured($this->db,$this->catalogueConfig),$this->catalogueConfig);}
 
     public function projectQueue(): \Cowprod\DevMcp\Project\RemoteProjectQueue
     {
-        return new \Cowprod\DevMcp\Project\RemoteProjectQueue($this->db,$this->deploymentId);
+        return new \Cowprod\DevMcp\Project\RemoteProjectQueue($this->db,$this->deploymentId,
+            \Cowprod\DevMcp\Project\CowprodDeploymentRegistry::configured($this->db,$this->catalogueConfig),$this->catalogueConfig);
     }
 
     public function uploadChunk(string $project, string $path, int $offset, int $size, string $sha256, string $data): array
@@ -160,7 +162,7 @@ final class RemoteTools
             (string) $settings['dsn'],
             (string) $settings['writer_username'],
             (string) $settings['writer_password']
-        ));
+        ), catalogueConfig: array_intersect_key($settings, ['cowprod_themes' => true, 'cowprod_templates' => true, 'cowprod_projects' => true, 'cowprod_preview_ports' => true, 'cowprod_sql_project_config' => true, 'cowprod_deployments' => true, 'cowprod_project_provisioning' => true, 'cowprod_remote_work' => true]));
     }
 
     /** @param array<string,mixed> $previewConfig */
@@ -172,9 +174,14 @@ final class RemoteTools
                 $this->db,
                 $previewConfig['min'] ?? PreviewPortAllocator::DEFAULT_MIN,
                 $previewConfig['max'] ?? PreviewPortAllocator::DEFAULT_MAX,
+                cowprod: array_key_exists('cowprod_preview_ports', $this->catalogueConfig)
+                    ? $this->catalogueConfig['cowprod_preview_ports'] ?? throw new \RuntimeException('Configuration des ports indisponible')
+                    : null,
             );
         }
-        return new ProvisioningStore($this->db, $allocator);
+        return new ProvisioningStore($this->db, $allocator,
+            \Cowprod\DevMcp\Project\CowprodProjectRegistry::configured($this->db, $this->catalogueConfig),
+            $this->catalogueConfig);
     }
 
     public function mobileCatalogue(\Cowprod\DevMcp\Project\ProjectRegistry $projects,\Cowprod\DevMcp\Execution\FileJobStore $jobs,array $config): \Cowprod\DevMcp\Project\MobileProjectCatalogue
@@ -450,10 +457,11 @@ final class RemoteTools
             throw new InvalidArgumentException('limit doit être compris entre 1 et 100');
         }
 
+        $deploymentTable=array_key_exists('cowprod_deployments',$this->catalogueConfig) ? 'V_DEPLOYMENTHISTORY' : 'dm_deployment';
         $query = $this->db->prepare(
             'SELECT j.action_name, j.state, j.created_at, j.claimed_at, j.finished_at '
             . 'FROM dm_remote_readonly_job AS j '
-            . 'INNER JOIN dm_deployment AS d ON d.id = j.deployment_id '
+            . 'INNER JOIN '.$deploymentTable.' AS d ON d.id = j.deployment_id '
             . 'WHERE d.project_id = ? '
             . 'ORDER BY j.created_at DESC, j.id DESC LIMIT ?'
         );

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Cowprod\DevMcp\Project;
 
 use PDO;
-use PDOException;
 use RuntimeException;
 
 /**
@@ -17,6 +16,8 @@ final class ProvisioningStore
     public function __construct(
         private readonly PDO $db,
         private readonly ?PreviewPortAllocator $previewPorts = null,
+        private readonly ?CowprodProjectRegistry $projects = null,
+        private readonly array $catalogueConfig = [],
     ) {}
 
     /**
@@ -25,7 +26,7 @@ final class ProvisioningStore
      */
     public function assertLocalProjectCreationReady(): void
     {
-        (new SqlProjectConfiguration($this->db))->assertDefaultActionsAvailable();
+        (SqlProjectConfiguration::forRuntime($this->db, $this->catalogueConfig))->assertDefaultActionsAvailable();
         $this->previewPorts?->assertSchema();
     }
 
@@ -36,15 +37,7 @@ final class ProvisioningStore
             || !is_string($record['repository'] ?? null)) {
             throw new RuntimeException('Invalid initial provisioning record');
         }
-        $query = $this->db->prepare(
-            'INSERT INTO dm_project_provisioning '
-            . '(project_id, description, repository, repository_mode, state, repository_confirmed, machine, workspace_path, actions_enabled, revision) '
-            . 'VALUES (?, ?, ?, ?, ?, 0, NULL, NULL, 0, 1)'
-        );
-        $query->execute([
-            $record['project_id'], $record['description'], $record['repository'],
-            $record['repository_mode'], 'planned',
-        ]);
+        $this->insert($record, 'planned');
         return $this->get($record['project_id']);
     }
 
@@ -62,23 +55,19 @@ final class ProvisioningStore
         }
         $this->db->beginTransaction();
         try {
-            $statement = $this->db->prepare(
-                'INSERT INTO dm_project (id,description,repository_url) VALUES (?,?,?)'
-            );
-            $statement->execute([
-                $record['project_id'], $record['description'],
-                'https://github.com/' . $record['repository'],
-            ]);
-            $statement = $this->db->prepare(
-                'INSERT INTO dm_project_provisioning '
-                . '(project_id, description, repository, repository_mode, state, '
-                . 'repository_confirmed, machine, workspace_path, actions_enabled, revision) '
-                . "VALUES (?, ?, ?, ?, 'registered', 0, NULL, NULL, 0, 1)"
-            );
-            $statement->execute([
-                $record['project_id'], $record['description'],
-                $record['repository'], $record['repository_mode'],
-            ]);
+            if ($this->projects !== null) {
+                $this->projects->create($record['project_id'], $record['description'],
+                    'https://github.com/'.$record['repository']);
+            } else {
+                $statement = $this->db->prepare(
+                    'INSERT INTO dm_project (id,description,repository_url) VALUES (?,?,?)'
+                );
+                $statement->execute([
+                    $record['project_id'], $record['description'],
+                    'https://github.com/' . $record['repository'],
+                ]);
+            }
+            $this->insert($record, 'registered');
             $created = $this->get($record['project_id']);
             $this->db->commit();
         } catch (\Throwable $error) {
@@ -97,6 +86,8 @@ final class ProvisioningStore
         $query->execute([$record['project_id'], $record['repository']]);
         $ids = $query->fetchAll(PDO::FETCH_COLUMN);
         if ($ids === []) {
+            if ($this->projects?->isReserved($record['project_id']))
+                throw new \InvalidArgumentException('Conflit: identifiant deja enregistre hors du journal');
             $query = $this->db->prepare('SELECT id FROM dm_project WHERE id = ?');
             $query->execute([$record['project_id']]);
             if ($query->fetchColumn() !== false) {
@@ -129,6 +120,8 @@ final class ProvisioningStore
      */
     public function assertAvailableForCreate(string $projectId, string $repository): void
     {
+        if ($this->projects?->isReserved($projectId))
+            throw new \InvalidArgumentException('Conflit: identifiant de projet deja reserve');
         $query = $this->db->prepare(
             'SELECT project_id FROM dm_project_provisioning '
             . 'WHERE project_id = ? OR repository = ? LIMIT 1'
@@ -179,7 +172,7 @@ final class ProvisioningStore
                     $this->previewPorts->release($id);
                 }
             }
-            $sql = new SqlProjectConfiguration($this->db);
+            $sql = SqlProjectConfiguration::forRuntime($this->db, $this->catalogueConfig);
             if ($next === 'machine_assigned' && $current['state'] === 'active') {
                 // An inactive/reassigned workspace must no longer be executable.
                 $sql->deactivateLocalProject($id);
@@ -189,17 +182,22 @@ final class ProvisioningStore
                 $sql->activateLocalProject($updated);
                 $updated['actions_enabled'] = true;
             }
-            $query = $this->db->prepare(
-                'UPDATE dm_project_provisioning SET state = ?, repository_confirmed = ?, machine = ?, workspace_path = ?, '
-                . 'actions_enabled = ?, revision = revision + 1 '
-                . 'WHERE project_id = ? AND revision = ?'
-            );
-            $query->execute([
-                $updated['state'], $updated['repository_confirmed'] ? 1 : 0, $updated['machine'], $updated['workspace_path'],
-                $updated['actions_enabled'] ? 1 : 0, $id, $expectedRevision,
-            ]);
-            if ($query->rowCount() !== 1) {
-                throw new RuntimeException('Concurrent provisioning modification');
+            $cowprod = CowprodProvisioningRegistry::configured($this->db, $this->catalogueConfig);
+            if ($cowprod !== null) {
+                $cowprod->avancer($id, $expectedRevision, $updated);
+            } else {
+                $query = $this->db->prepare(
+                    'UPDATE dm_project_provisioning SET state = ?, repository_confirmed = ?, machine = ?, workspace_path = ?, '
+                    . 'actions_enabled = ?, revision = revision + 1 '
+                    . 'WHERE project_id = ? AND revision = ?'
+                );
+                $query->execute([
+                    $updated['state'], $updated['repository_confirmed'] ? 1 : 0, $updated['machine'], $updated['workspace_path'],
+                    $updated['actions_enabled'] ? 1 : 0, $id, $expectedRevision,
+                ]);
+                if ($query->rowCount() !== 1) {
+                    throw new RuntimeException('Concurrent provisioning modification');
+                }
             }
             $this->db->commit();
         } catch (\Throwable $error) {
@@ -207,6 +205,19 @@ final class ProvisioningStore
             throw $error;
         }
         return $this->get($id);
+    }
+
+    private function insert(array $record, string $state): void
+    {
+        $cowprod = CowprodProvisioningRegistry::configured($this->db, $this->catalogueConfig);
+        if ($cowprod !== null) {
+            $cowprod->creer($record, $state);
+            return;
+        }
+        $query = $this->db->prepare('INSERT INTO dm_project_provisioning
+            (project_id, description, repository, repository_mode, state) VALUES (?,?,?,?,?)');
+        $query->execute([$record['project_id'], $record['description'], $record['repository'],
+            $record['repository_mode'], $state]);
     }
 
     public function list(): array

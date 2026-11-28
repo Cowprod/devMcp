@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Cowprod\DevMcp\Distributed\Admin;
 
+use Cowprod\DevMcp\Project\CowprodProjectRegistry;
+use Cowprod\DevMcp\Project\CowprodRegistryHistory;
+use Cowprod\DevMcp\Project\CowprodDeploymentRegistry;
 use InvalidArgumentException;
 use PDO;
 
 final class RegistryEditor
 {
-    public function __construct(private readonly PDO $db,private readonly string $actor='web-admin') {}
+    public function __construct(private readonly PDO $db,private readonly string $actor='web-admin', private readonly ?CowprodProjectRegistry $projects=null, private readonly array $capabilityConfig=[], private readonly ?CowprodDeploymentRegistry $deployments=null, private readonly array $catalogueConfig=[]) {}
 
     public function createMachine(string $name, string $os, string $architecture, array $capabilities = ['hosting'=>true,'cordova_android'=>false,'cordova_ios'=>false]): string
     {
@@ -22,11 +25,18 @@ final class RegistryEditor
         $id = bin2hex(random_bytes(16));
         $this->db->beginTransaction();
         try {
-            $statement = $this->db->prepare(
-                "INSERT INTO dm_machine (id,name,os_family,architecture,status) VALUES (?,?,?,?, 'pending')"
-            );
-            $statement->execute([$id, $name, $os, $architecture]);
-            (new \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities($this->db))->save($id,$os,$capabilities);
+            if (CowprodRegistryHistory::agents($this->db,$this->catalogueConfig,$this->actor) !== null) {
+                $statement = $this->db->prepare("INSERT INTO T_MACHINE
+                    (MAC_CH_ID,MAC_CH_NAME,MAC_CH_OS_FAMILY,MAC_CH_ARCHITECTURE,MAC_CH_CREATION)
+                    VALUES (?,?,?,?,?)");
+                $statement->execute([$id,$name,$os,$architecture,strtolower(trim($this->actor))]);
+            } else {
+                $statement = $this->db->prepare(
+                    "INSERT INTO dm_machine (id,name,os_family,architecture,status) VALUES (?,?,?,?, 'pending')"
+                );
+                $statement->execute([$id, $name, $os, $architecture]);
+            }
+            (new \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities($this->db, $this->capabilityConfig, $this->actor))->save($id,$os,$capabilities);
             $this->audit('machine.create', 'machine', $id);
             $this->db->commit();
         } catch (\Throwable $e) {
@@ -45,7 +55,7 @@ final class RegistryEditor
                 $q=$this->db->prepare('SELECT os_family FROM dm_machine WHERE id=?');$q->execute([$id]);$os=$q->fetchColumn();
                 if(!is_string($os))throw new InvalidArgumentException('Machine introuvable');
             }
-            (new \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities($this->db))->save($id,$os,$values);
+            (new \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities($this->db, $this->capabilityConfig, $this->actor))->save($id,$os,$values);
             $this->audit('machine.capabilities.update','machine',$id);
             $this->db->commit();
         }catch(\Throwable $error){$this->db->rollBack();throw $error;}
@@ -58,6 +68,7 @@ final class RegistryEditor
         }
         $this->db->beginTransaction();
         try {
+            CowprodRegistryHistory::agents($this->db,$this->catalogueConfig,$this->actor)?->archiver('dm_machine',$machineId);
             $statement = $this->db->prepare(
                 "UPDATE dm_machine SET status = 'active' WHERE id = ? AND status = 'pending' "
                 . 'AND EXISTS (SELECT 1 FROM dm_agent_identity '
@@ -93,10 +104,14 @@ final class RegistryEditor
         }
         $this->db->beginTransaction();
         try {
-            $statement = $this->db->prepare(
-                'INSERT INTO dm_project (id,description,repository_url) VALUES (?,?,?)'
-            );
-            $statement->execute([$id, $description, $repositoryUrl === '' ? null : $repositoryUrl]);
+            if ($this->projects !== null) {
+                $this->projects->create($id, $description, $repositoryUrl === '' ? null : $repositoryUrl);
+            } else {
+                $statement = $this->db->prepare(
+                    'INSERT INTO dm_project (id,description,repository_url) VALUES (?,?,?)'
+                );
+                $statement->execute([$id, $description, $repositoryUrl === '' ? null : $repositoryUrl]);
+            }
             $this->audit('project.create', 'project', $id);
             $this->db->commit();
         } catch (\Throwable $e) {
@@ -118,8 +133,12 @@ final class RegistryEditor
         $deploymentId = bin2hex(random_bytes(16));
         $this->db->beginTransaction();
         try {
-            $statement = $this->db->prepare('INSERT INTO dm_deployment (id,project_id,machine_id,workspace_path,enabled) VALUES (?,?,?,?,0)');
-            $statement->execute([$deploymentId, $projectId, $machineId, $workspacePath]);
+            if ($this->deployments !== null) {
+                $this->deployments->create($deploymentId,$projectId,$machineId,$workspacePath,false);
+            } else {
+                $statement = $this->db->prepare('INSERT INTO dm_deployment (id,project_id,machine_id,workspace_path,enabled) VALUES (?,?,?,?,0)');
+                $statement->execute([$deploymentId, $projectId, $machineId, $workspacePath]);
+            }
             $this->audit('deployment.create', 'deployment', $deploymentId);
             $this->db->commit();
         } catch (\Throwable $error) {
@@ -140,8 +159,14 @@ final class RegistryEditor
         $this->db->beginTransaction();
         try {
             \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities::validate($os,(new \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities($this->db))->get($id));
-            $statement = $this->db->prepare('UPDATE dm_machine SET name=?, os_family=?, architecture=? WHERE id=?');
-            $statement->execute([$name, $os, $architecture, $id]);
+            $history = CowprodRegistryHistory::agents($this->db,$this->catalogueConfig,$this->actor);
+            if ($history !== null) {
+                $history->modifier('dm_machine','name=?,os_family=?,architecture=?',[$name,$os,$architecture],
+                    'id=? AND (BINARY name<>BINARY ? OR os_family<>? OR architecture<>?)',[$id,$name,$os,$architecture]);
+            } else {
+                $statement = $this->db->prepare('UPDATE dm_machine SET name=?, os_family=?, architecture=? WHERE id=?');
+                $statement->execute([$name, $os, $architecture, $id]);
+            }
             $check = $this->db->prepare('SELECT id FROM dm_machine WHERE id=?');
             $check->execute([$id]);
             if ($check->fetchColumn() === false) {
@@ -157,7 +182,7 @@ final class RegistryEditor
 
     /**
      * Register metadata for a project already proven to exist in the local snapshot.
-     * This only updates dm_project; it never changes executable PHP configuration,
+     * This only updates project metadata; it never changes executable PHP configuration,
      * action allowlists, agents, or the project's local workspace.
      */
     public function registerLocalProjectMetadata(string $id, string $description, string $repositoryUrl): void
@@ -175,10 +200,14 @@ final class RegistryEditor
         try {
             // Do not overwrite an existing distributed project: the normal edit
             // operation owns existing registry records.
-            $statement = $this->db->prepare(
-                'INSERT INTO dm_project (id,description,repository_url) VALUES (?,?,?)'
-            );
-            $statement->execute([$id, $description, $repositoryUrl === '' ? null : $repositoryUrl]);
+            if ($this->projects !== null) {
+                $this->projects->create($id, $description, $repositoryUrl === '' ? null : $repositoryUrl);
+            } else {
+                $statement = $this->db->prepare(
+                    'INSERT INTO dm_project (id,description,repository_url) VALUES (?,?,?)'
+                );
+                $statement->execute([$id, $description, $repositoryUrl === '' ? null : $repositoryUrl]);
+            }
             $this->audit('project.local_metadata.create', 'project', $id);
             $this->db->commit();
         } catch (\Throwable $error) {
@@ -200,14 +229,34 @@ final class RegistryEditor
         }
         $this->db->beginTransaction();
         try {
-            $statement = $this->db->prepare('UPDATE dm_project SET description=?, repository_url=? WHERE id=?');
-            $statement->execute([$description, $repositoryUrl === '' ? null : $repositoryUrl, $id]);
-            $check = $this->db->prepare('SELECT id FROM dm_project WHERE id=?');
-            $check->execute([$id]);
-            if ($check->fetchColumn() === false) {
-                throw new InvalidArgumentException('Projet distribué introuvable ou en lecture seule');
+            if ($this->projects !== null) {
+                $this->projects->update($id, $description, $repositoryUrl === '' ? null : $repositoryUrl);
+            } else {
+                $statement = $this->db->prepare('UPDATE dm_project SET description=?, repository_url=? WHERE id=?');
+                $statement->execute([$description, $repositoryUrl === '' ? null : $repositoryUrl, $id]);
+                $check = $this->db->prepare('SELECT id FROM dm_project WHERE id=?');
+                $check->execute([$id]);
+                if ($check->fetchColumn() === false) {
+                    throw new InvalidArgumentException('Projet distribué introuvable ou en lecture seule');
+                }
             }
             $this->audit('project.update', 'project', $id);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            $this->db->rollBack();
+            throw $error;
+        }
+    }
+
+    public function removeProject(string $id): void
+    {
+        if ($this->projects === null)
+            throw new InvalidArgumentException('Retrait du projet indisponible');
+
+        $this->db->beginTransaction();
+        try {
+            $this->projects->remove($id);
+            $this->audit('project.remove', 'project', $id);
             $this->db->commit();
         } catch (\Throwable $error) {
             $this->db->rollBack();
@@ -226,18 +275,38 @@ final class RegistryEditor
         }
         $this->db->beginTransaction();
         try {
-            $check = $this->db->prepare('SELECT enabled FROM dm_deployment WHERE id=? FOR UPDATE');
-            $check->execute([$id]);
-            $enabled = $check->fetchColumn();
-            if ($enabled === false) {
-                throw new InvalidArgumentException('Affectation introuvable');
+            if ($this->deployments !== null) {
+                $this->deployments->updatePath($id,$workspacePath,true);
+            } else {
+                $check = $this->db->prepare('SELECT enabled FROM dm_deployment WHERE id=? FOR UPDATE');
+                $check->execute([$id]);
+                $enabled = $check->fetchColumn();
+                if ($enabled === false) {
+                    throw new InvalidArgumentException('Affectation introuvable');
+                }
+                if ((int) $enabled !== 0) {
+                    throw new InvalidArgumentException('Désactivez l’affectation avant de modifier son répertoire');
+                }
+                $statement = $this->db->prepare('UPDATE dm_deployment SET workspace_path=? WHERE id=?');
+                $statement->execute([$workspacePath, $id]);
             }
-            if ((int) $enabled !== 0) {
-                throw new InvalidArgumentException('Désactivez l’affectation avant de modifier son répertoire');
-            }
-            $statement = $this->db->prepare('UPDATE dm_deployment SET workspace_path=? WHERE id=?');
-            $statement->execute([$workspacePath, $id]);
             $this->audit('deployment.update_path', 'deployment', $id);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            $this->db->rollBack();
+            throw $error;
+        }
+    }
+
+    public function removeDeployment(string $id): void
+    {
+        if ($this->deployments === null)
+            throw new InvalidArgumentException('Retrait d’affectation indisponible');
+
+        $this->db->beginTransaction();
+        try {
+            $this->deployments->remove($id);
+            $this->audit('deployment.remove','deployment',$id);
             $this->db->commit();
         } catch (\Throwable $error) {
             $this->db->rollBack();

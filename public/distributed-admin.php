@@ -10,6 +10,12 @@ use Cowprod\DevMcp\Distributed\Admin\RegistryEditor;
 use Cowprod\DevMcp\Distributed\Enrollment\EnrollmentService;
 use Cowprod\DevMcp\Distributed\Registry\DatabaseConnection;
 use Cowprod\DevMcp\Distributed\Registry\RegistryRepository;
+use Cowprod\DevMcp\Project\CowprodRuntimeCatalogue;
+use Cowprod\DevMcp\Project\CowprodProjectRegistry;
+use Cowprod\DevMcp\Project\CowprodDeploymentRegistry;
+use Cowprod\DevMcp\Project\ProjectRuntimeCatalog;
+use Cowprod\DevMcp\Project\ProjectServiceRequestPolicy;
+use Symfony\Component\Process\Process;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 require_once dirname(__DIR__) . '/bin/remote-job-policy.php';
@@ -136,7 +142,7 @@ if (isset($_GET['remote_jobs']) && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GE
             (string) ($config['username'] ?? ''),
             (string) ($config['password'] ?? ''),
         );
-        $recent = (new DashboardRepository($readDb))->recentRemoteReadonlyJobs();
+        $recent = (new DashboardRepository($readDb, array_key_exists('cowprod_deployments',$config)))->recentRemoteReadonlyJobs();
         echo json_encode(['jobs' => $recent], JSON_HEX_TAG | JSON_HEX_AMP
             | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     } catch (Throwable $exception) {
@@ -239,8 +245,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             throw new RuntimeException('Write access not configured');
         }
         $writer = DatabaseConnection::connect((string) $config['dsn'], (string) $config['writer_username'], (string) $config['writer_password']);
-        $editor = new RegistryEditor($writer);
-        $instances=new \Cowprod\DevMcp\Project\DeploymentService($writer,'web-admin');
+        $projectActor = 'web-admin:'.$adminUser;
+        $editor = new RegistryEditor($writer, $projectActor, CowprodProjectRegistry::configured($writer, $config, $projectActor),
+            array_intersect_key($config, ['cowprod_machine_capabilities'=>true]),
+            CowprodDeploymentRegistry::configured($writer,$config,$projectActor),$config);
+        $instances=new \Cowprod\DevMcp\Project\DeploymentService($writer,$projectActor,
+            cowprod:CowprodDeploymentRegistry::configured($writer,$config,$projectActor),catalogueConfig:$config);
         $instanceConfiguration=static function():array{
             $configuration=[];
             if(isset($_POST['instance_port']))$configuration['port']=trim((string)$_POST['instance_port'])===''?null:(int)$_POST['instance_port'];
@@ -258,7 +268,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $known=in_array($projectId,array_column((new RegistryRepository($writer))->projects(),'id'),true)
                     || ($localFresh && in_array($projectId,array_column($localSnapshot['projects'],'id'),true));
                 if (!$known) throw new InvalidArgumentException('Projet inconnu');
-                (new \Cowprod\DevMcp\Project\ThemeCatalogue($writer))->select($projectId,(string)($_POST['theme_id']??''));
+                \Cowprod\DevMcp\Project\ThemeCatalogue::forRuntime($writer, $config, 'web-admin:'.$adminUser)->select($projectId,(string)($_POST['theme_id']??''));
                 break;
             case 'instance.register':
                 $instances->add((string)($_POST['project_id']??''),(string)($_POST['machine_id']??''),trim((string)($_POST['workspace_path']??''))?:null,$instanceConfiguration(),(string)($_POST['confirmation']??''));
@@ -273,7 +283,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $editor->createMachine((string) ($_POST['name'] ?? ''), (string) ($_POST['os'] ?? ''), (string) ($_POST['architecture'] ?? ''), \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities::fromPost($_POST));
                 break;
             case 'enrollment.issue':
-                $invitation = (new EnrollmentService($writer))->issue((string) ($_POST['machine_id'] ?? ''));
+                $invitation = (new EnrollmentService($writer,$config,$projectActor))->issue((string) ($_POST['machine_id'] ?? ''));
                 $platform = $writer->prepare('SELECT os_family FROM dm_machine WHERE id=?');
                 $platform->execute([(string) $_POST['machine_id']]);
                 $invitation['os_family'] = $platform->fetchColumn();
@@ -289,12 +299,29 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     (string) ($_POST['os'] ?? ''), (string) ($_POST['architecture'] ?? ''));
                 break;
             case 'project.runtime.select':
-                (new \Cowprod\DevMcp\Project\ProjectRuntimeCatalog($writer))->select(
+                ProjectRuntimeCatalog::forRuntime($writer, $config, 'web-admin:'.$adminUser)->select(
                     (string) ($_POST['project_id'] ?? ''),
                     (string) ($_POST['runtime_type'] ?? ''),
                     filter_var($_POST['revision'] ?? '', FILTER_VALIDATE_INT) !== false
                         ? (int) $_POST['revision'] : -1
                 );
+                break;
+            case 'project.runtime.remove':
+                $catalogue = ProjectRuntimeCatalog::forRuntime($writer, $config, 'web-admin:'.$adminUser);
+                $project = (string)($_POST['project_id'] ?? '');
+                $revision = filter_var($_POST['revision'] ?? '', FILTER_VALIDATE_INT);
+                if (!$catalogue instanceof CowprodRuntimeCatalogue || $revision === false
+                    || ($catalogue->serviceRecord($project)['machine'] ?? null) !== gethostname())
+                    throw new InvalidArgumentException('Configuration locale indisponible');
+                $unit = ProjectServiceRequestPolicy::unit($project);
+                $service = new Process(['/usr/bin/systemctl', 'show', '--property=ActiveState', '--value', '--', $unit], timeout: 5);
+                $service->mustRun();
+                if (!in_array(trim($service->getOutput()), ['inactive', 'failed'], true))
+                    throw new InvalidArgumentException('Arrêter le service avant de retirer sa configuration');
+                $catalogue->remove($project, $revision);
+                break;
+            case 'project.remove':
+                $editor->removeProject((string)($_POST['project_id'] ?? ''));
                 break;
             case 'project.update':
                 $editor->updateProject((string) ($_POST['project_id'] ?? ''), (string) ($_POST['description'] ?? ''),
@@ -307,6 +334,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 }
                 $editor->registerLocalProjectMetadata($projectId, (string) ($_POST['description'] ?? ''),
                     (string) ($_POST['repository_url'] ?? ''));
+                break;
+            case 'deployment.remove':
+                $editor->removeDeployment((string)($_POST['deployment_id'] ?? ''));
                 break;
             case 'deployment.update_path':
                 $editor->updateDeploymentPath((string) ($_POST['deployment_id'] ?? ''),
@@ -337,9 +367,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         if ($invitation === null) {
             $section = match ((string) ($_POST['operation'] ?? '')) {
                 'machine.update' => 'machines', 'project.update' => 'projects',
-                'project.runtime.select','project.theme.select' => 'projects',
+                'project.runtime.select','project.runtime.remove','project.theme.select','project.remove' => 'projects',
                 'project.local_metadata.create' => 'projects',
-                'deployment.update_path' => 'deployments',
+                'deployment.update_path','deployment.remove' => 'deployments',
                 'instance.register','instance.configure','instance.action' => 'deployments',
                 'remote.readonly.enqueue' => 'projects', default => 'dashboard'
             };
@@ -377,7 +407,7 @@ try {
         (string) ($config['password'] ?? ''),
     );
     $registry = new RegistryRepository($db);
-    $dashboard = new DashboardRepository($db);
+    $dashboard = new DashboardRepository($db, array_key_exists('cowprod_deployments',$config));
     $machines = $registry->machines();
     $machineCapabilities = (new \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities($db))->all();
     $projects = $registry->projects();
@@ -393,14 +423,14 @@ $themeAssignments = [];
 $themeInstalled = [];
 $themeAvailable = false;
 try {
-    $themeCatalogue = array_map(static fn($t)=>$t+['default'=>$t['is_default']],(new \Cowprod\DevMcp\Project\ThemeCatalogue($db))->all());
+    $themeCatalogue = array_map(static fn($t)=>$t+['default'=>$t['is_default']],\Cowprod\DevMcp\Project\ThemeCatalogue::forRuntime($db, $config, 'web-admin:'.$adminUser)->all());
     $themeAssignments = [];
     foreach($themeCatalogue as $theme)foreach($theme['projects'] as $assignment){
         $themeAssignments[$assignment['project_id']]=$assignment['theme_id'];
         $themeInstalled[$assignment['project_id']]=$assignment['installed_sha']??'';
     }
     $themeAvailable = true;
-} catch (PDOException $exception) {
+} catch (Throwable $exception) {
     error_log('devmcp-admin theme catalogue unavailable');
 }
 // History is optional if the read-only SQL account has not yet been granted SELECT.
@@ -469,7 +499,7 @@ $runtimeTypes = [];
 $projectRuntimes = [];
 $runtimeCatalogueAvailable = false;
 try {
-    $catalog = new \Cowprod\DevMcp\Project\ProjectRuntimeCatalog($db);
+    $catalog = ProjectRuntimeCatalog::forRuntime($db, $config, 'web-admin:'.$adminUser);
     $runtimeTypes = $catalog->types();
     $projectRuntimes = $catalog->selections();
     $runtimeCatalogueAvailable = true;
@@ -1252,6 +1282,9 @@ $logReady = !is_link($logFile) && is_file($logFile) && filemtime($logFile) >= ti
   let remoteJobHistory = <?= json_encode($remoteJobs, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) ?>;
   let remoteHistoryAvailable = <?= $remoteHistoryAvailable ? 'true' : 'false' ?>;
   const remoteActionCatalog = <?= json_encode(remoteReadonlyActionCatalog(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?>;
+  const deploymentRemovalEnabled = <?= isset($config['cowprod_deployments']) ? 'true' : 'false' ?>;
+  const projectRemovalEnabled = <?= isset($config['cowprod_projects']) ? 'true' : 'false' ?>;
+  const runtimeRemovalEnabled = <?= isset($config['cowprod_runtimes']) ? 'true' : 'false' ?>;
   const runtimeTypes = <?= json_encode($runtimeTypes, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) ?>;
   const machineCapabilities = <?= json_encode($machineCapabilities, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?>;
   const machineCapabilityLabels = <?= json_encode(\Cowprod\DevMcp\Distributed\Registry\MachineCapabilities::LABELS, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?>;
@@ -1557,6 +1590,19 @@ $logReady = !is_link($logFile) && is_file($logFile) && filemtime($logFile) >= ti
         });
         select.value=current;group.appendChild(select);form.appendChild(group);
         const save=el('button','btn btn-success','Enregistrer le choix');save.type='submit';form.appendChild(save);
+        if(runtimeRemovalEnabled && current && row.dataset.localProject==='1'){
+          const remove=el('button','btn btn-danger ms-2','Retirer la configuration');
+          remove.type='submit';
+          remove.formNoValidate=true;
+          remove.addEventListener('click',event=>{
+            if(!window.confirm('Retirer la configuration de ce runtime ?')){
+              event.preventDefault();
+              return;
+            }
+            form.elements.namedItem('operation').value='project.runtime.remove';
+          });
+          form.appendChild(remove);
+        }
         runtimeCard.appendChild(form);
       }else{
         runtimeCard.appendChild(el('p','small text-secondary',
@@ -1696,6 +1742,33 @@ $logReady = !is_link($logFile) && is_file($logFile) && filemtime($logFile) >= ti
         card.appendChild(el('p','small text-secondary','Modification autorisée uniquement si l’affectation est désactivée.'));
       }
       const submit=el('button','btn btn-success','Enregistrer');submit.type='submit';form.appendChild(submit);
+      if(projectRemovalEnabled && name==='projects' && row.dataset.registryEditable==='1'
+          && !row.dataset.provisioningState && row.dataset.localProject!=='1'){
+        const remove=el('button','btn btn-danger ms-2','Retirer du registre');
+        remove.type='submit';
+        remove.formNoValidate=true;
+        remove.addEventListener('click', event=>{
+          if(!window.confirm('Retirer ce projet du registre ?')){
+            event.preventDefault();
+            return;
+          }
+          form.elements.namedItem('operation').value='project.remove';
+        });
+        form.appendChild(remove);
+      }
+      if(deploymentRemovalEnabled && name==='deployments' && row.dataset.enabled!=='1'){
+        const remove=el('button','btn btn-danger ms-2','Retirer l’affectation');
+        remove.type='submit';
+        remove.formNoValidate=true;
+        remove.addEventListener('click', event=>{
+          if(!window.confirm('Retirer ce déploiement du registre ?')){
+            event.preventDefault();
+            return;
+          }
+          form.elements.namedItem('operation').value='deployment.remove';
+        });
+        form.appendChild(remove);
+      }
       card.append(title,form);body.appendChild(card);
     }
     // Provisioning is relevant even when SQL-registry metadata is editable.
