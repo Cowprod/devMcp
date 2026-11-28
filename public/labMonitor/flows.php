@@ -8,6 +8,8 @@ use Cowprod\DevMcp\LabMonitor\Flows;
 if (($_SERVER['REQUEST_URI']??'')==='/lab-monitor/flows/stream') {
     header('Content-Type: text/event-stream; charset=utf-8');
     header('X-Accel-Buffering: no');
+    while (ob_get_level()>0)
+        ob_end_flush();
     $previous=null;
     for ($i=0;$i<4 && !connection_aborted();++$i) {
         $json=json_encode(Flows::snapshot($aLabConfig),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
