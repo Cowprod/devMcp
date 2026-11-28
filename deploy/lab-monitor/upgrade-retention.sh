@@ -40,9 +40,9 @@ if [ ! -f "$key" ]; then
     chmod 0640 "$tmp"
     mv -T "$tmp" "$key"
 fi
-retention=/etc/devmcp-admin/lab-monitor-retention.php
+retention=/etc/devmcp-lab-retention.php
 if [ ! -f "$retention" ]; then
-    tmp=$(mktemp /etc/devmcp-admin/.lab-retention.XXXXXXXX)
+    tmp=$(mktemp /etc/.devmcp-lab-retention.XXXXXXXX)
     php <<'PHP' > "$tmp"
 <?php
 $db=new PDO('mysql:unix_socket=/run/mysqld/mysqld.sock','root','',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
