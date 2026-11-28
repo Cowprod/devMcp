@@ -72,7 +72,7 @@ rollback() {
         cp -p "$backup/nginx.conf" "$nginx_include"
         ln -s "$current" "$pilot/.return.$$"
         mv -Tf "$pilot/.return.$$" "$pilot/current"
-        nginx -t && systemctl reload nginx
+        nginx -t && systemctl reload php8.3-fpm && systemctl reload nginx
     fi
 }
 trap rollback ERR
@@ -81,6 +81,7 @@ install -m 0644 "$source_root/deploy/lab-monitor/nginx.conf" "$nginx_include"
 nginx -t
 ln -s "$stage" "$pilot/.next.$$"
 mv -Tf "$pilot/.next.$$" "$pilot/current"
+systemctl reload php8.3-fpm
 systemctl reload nginx
 systemctl start devmcp-lab-sample.service
 for unit in devmcp-lab-retention.service devmcp-lab-retention.timer; do
