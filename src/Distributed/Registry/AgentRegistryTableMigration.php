@@ -122,6 +122,8 @@ final class AgentRegistryTableMigration
     public function retour(): array
     {
         $this->assertIdle();
+        if ($this->type('T_EQUIPMENT') === 'BASE TABLE')
+            throw new RuntimeException('Retirer le rattachement SQL Lab Monitor avant le retour du registre des agents');
         $rename = [];
         $views = [];
         foreach (self::KEYS as $legacy=>$key) {
@@ -172,7 +174,16 @@ final class AgentRegistryTableMigration
             ORDER BY LOWER(k.TABLE_NAME)");
         $sql->execute([$parent]);
         $links = [];
+        $labExpected = $parent === 'T_MACHINE' && $this->type('T_EQUIPMENT') === 'BASE TABLE';
+        $labFound = false;
         foreach ($sql->fetchAll(PDO::FETCH_NUM) as [$table,$column,$name,$referenced,$onUpdate,$onDelete]) {
+            if ($labExpected && strtoupper($table)==='T_EQUIPMENT'
+                && strtoupper($column)==='EQU_CH_MACHINE_ID' && strtolower($name)==='t_equipment_ibfk_2'
+                && $referenced==='mac_ch_mere'
+                && in_array($onUpdate,['RESTRICT','NO ACTION'],true) && in_array($onDelete,['RESTRICT','NO ACTION'],true)) {
+                $labFound = true;
+                continue;
+            }
             $expected = self::MACHINE_LINKS[strtolower($table)] ?? null;
             $baseName = $field === 'id' ? $name : (str_ends_with($name,'_cowprod') ? substr($name,0,-8) : '');
             if ($expected !== [strtolower($column),$baseName] || $referenced !== strtolower($field)
@@ -180,7 +191,7 @@ final class AgentRegistryTableMigration
                 throw new RuntimeException('Clé externe inattendue vers les machines');
             $links[] = [$table,$column,$name];
         }
-        if (count($links) !== count(self::MACHINE_LINKS))
+        if (count($links) !== count(self::MACHINE_LINKS) || $labFound !== $labExpected)
             throw new RuntimeException('Inventaire incomplet des dépendances machine');
         return $links;
     }

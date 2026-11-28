@@ -113,6 +113,9 @@ final class DeploymentTableMigration
     public function retour(): array
     {
         $this->assertIdle();
+        if ($this->db->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+            AND TABLE_NAME='T_SERVICE' AND TABLE_TYPE='BASE TABLE'")->fetchColumn()!==false)
+            throw new RuntimeException('Retirer le rattachement SQL Lab Monitor avant le retour des déploiements');
         foreach (['dm_machine','dm_workspace_diagnostic','dm_policy_revision','dm_deployment_action','dm_job',
             'dm_remote_project','dm_remote_readonly_job','dm_remote_hosting_job'] as $child)
             if ($this->childViewActive($child))
@@ -166,10 +169,10 @@ final class DeploymentTableMigration
             $table = strtolower($table);
             if (isset($found[$table]) || !in_array(strtolower($field), ['deployment_id','wdg_ch_deployment_id',
                     'pol_ch_deployment_id','dpa_ch_deployment_id','job_ch_deployment_id',
-                    'rpr_ch_deployment_id','rrj_ch_deployment_id','rhj_ch_deployment_id'], true)
+                    'rpr_ch_deployment_id','rrj_ch_deployment_id','rhj_ch_deployment_id','ser_ch_deployment_id'], true)
                 || !in_array($onUpdate,['RESTRICT','NO ACTION'],true) || !in_array($onDelete,['RESTRICT','NO ACTION'],true))
                 throw new RuntimeException('Attributs de clé étrangère incompatibles');
-            $found[$table] = $constraint;
+            $found[$table] = $table==='t_service' ? strtolower($constraint) : $constraint;
         }
         $expected=self::CHILDREN;
         if ($normalized) {
@@ -192,6 +195,9 @@ final class DeploymentTableMigration
                 if ($query->fetchColumn() !== false)
                     $expected[$target] = $constraint;
             }
+            if ($this->db->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+                AND TABLE_NAME='T_SERVICE' AND TABLE_TYPE='BASE TABLE'")->fetchColumn()!==false)
+                $expected['t_service'] = 't_service_ibfk_2';
         }
         ksort($found);
         ksort($expected);
