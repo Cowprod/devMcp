@@ -10,4 +10,8 @@
 <body>
 <nav class="navbar border-bottom"><div class="container">
     <a class="navbar-brand" href="/"><i class="fa-solid fa-server me-2"></i>devMCP</a>
+    <div class="d-flex gap-3">
+        <a class="nav-link" href="/lab-monitor/">Mesures</a>
+        <a class="nav-link" href="/lab-monitor/flows">Flux</a>
+    </div>
 </div></nav>

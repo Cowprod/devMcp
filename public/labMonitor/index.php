@@ -25,6 +25,7 @@ require __DIR__.'/top.php';
 <main class="container py-4">
     <div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
         <h1 class="h2 m-0">Lab Monitor</h1>
+        <a href="/lab-monitor/flows" class="btn btn-secondary"><i class="fa-solid fa-diagram-project me-2"></i>Voir les flux</a>
         <p id="liveStatus" class="m-0 align-self-center" aria-live="polite">Connexion au flux…</p>
     </div>
     <div class="row g-3" id="equipment">

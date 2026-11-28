@@ -5,6 +5,8 @@ namespace Cowprod\DevMcp\LabMonitor;
 
 use Cowprod\DevMcp\Distributed\Registry\DatabaseConnection;
 use Cowprod\DevMcp\Project\CowprodPhpSocle;
+use DateTimeImmutable;
+use DateTimeZone;
 use InvalidArgumentException;
 use PDO;
 use RuntimeException;
@@ -20,9 +22,10 @@ final class Store
         return DatabaseConnection::connect($a['dsn'],$a['username'],$a['password']);
     }
 
-    public static function ingest(array $config,?string $machine,array $batch): int
+    public static function ingest(array $config,?string $machine,array $batch,?int $receivedBytes=null): int
     {
         if (!array_is_list($batch) || $batch===[] || count($batch)>60
+            || ($receivedBytes!==null && ($machine===null || $receivedBytes<1 || $receivedBytes>32768))
             || ($machine!==null && !preg_match('/^[a-f0-9]{32}$/D',$machine)))
             throw new InvalidArgumentException('Lot invalide');
         $times = [];
@@ -73,6 +76,10 @@ final class Store
             }
             $catalogue=oRs('',__DIR__.'/metricType.sql','',false,'',$business);
             $ids=array_column($catalogue,'MTT_N_ID','MTT_CH_KEY');
+            if ($receivedBytes!==null && isset($ids['telemetry_http_body_bytes'])) {
+                $received=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->format('Y-m-d H:i:s.u');
+                $values[$received]['telemetry_http_body_bytes']=$receivedBytes;
+            }
             foreach ($values as $metrics)
                 if (array_diff_key($metrics,$ids)!==[])
                     throw new RuntimeException('Métrique non activée');
@@ -105,7 +112,7 @@ final class Store
                         SELECT MTS_N_EQU_ID,MTS_N_MTT_ID,MTS_CH_SERIES,MTS_DT_SAMPLE,MTS_N_VALUE FROM T_METRICSAMPLE
                         WHERE MTS_N_EQU_ID=? AND MTS_DT_SAMPLE BETWEEN ? AND ? ORDER BY MTS_DT_SAMPLE
                         ON DUPLICATE KEY UPDATE MTC_N_VALUE=IF(VALUES(MTC_DT_SAMPLE)>MTC_DT_SAMPLE,VALUES(MTC_N_VALUE),MTC_N_VALUE),
-                        MTC_DT_SAMPLE=GREATEST(MTC_DT_SAMPLE,VALUES(MTC_DT_SAMPLE))')->execute([$equipment,min($times),max($times)]);
+                        MTC_DT_SAMPLE=GREATEST(MTC_DT_SAMPLE,VALUES(MTC_DT_SAMPLE))')->execute([$equipment,min(array_keys($values)),max(array_keys($values))]);
                 }
                 $db->commit();
             } catch (Throwable $e) {

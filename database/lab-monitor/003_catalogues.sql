@@ -26,4 +26,7 @@ VALUES
  ('disk_total','Capacité du système de fichiers racine','o',UTC_TIMESTAMP(6),'service:lab-monitor-migration',60),
  ('disk_free','Espace disponible sur la racine','o',UTC_TIMESTAMP(6),'service:lab-monitor-migration',70)
 ON DUPLICATE KEY UPDATE MTT_CH_KEY=MTT_CH_KEY;
+INSERT INTO T_METRICTYPE (MTT_CH_KEY,MTT_CH_NAME,MTT_CH_UNIT,MTT_DT_CREATION,MTT_CH_CREATION,MTT_N_ORDER)
+VALUES ('telemetry_http_body_bytes','Corps HTTP de collecte reçu','o',UTC_TIMESTAMP(6),'service:lab-monitor-migration',80)
+ON DUPLICATE KEY UPDATE MTT_CH_KEY=MTT_CH_KEY;
 COMMIT;
