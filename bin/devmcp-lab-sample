@@ -1,0 +1,20 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+use Cowprod\DevMcp\LabMonitor\Sampler;
+use Cowprod\DevMcp\LabMonitor\Store;
+
+require dirname(__DIR__).'/vendor/autoload.php';
+require __DIR__.'/agent-lab-sampler.php';
+try {
+    $config=require '/etc/devmcp-admin/lab-monitor.php';
+    $clock=$config['local_state'].'/disk-at';
+    $disk=time()-(int)@file_get_contents($clock)>=(int)$config['disk_seconds'];
+    Store::ingest($config,null,[Sampler::read($config['local_state'].'/cpu.json',$disk)]);
+    if ($disk)
+        file_put_contents($clock,(string)time(),LOCK_EX);
+} catch (Throwable $e) {
+    fwrite(STDERR,'Lab Monitor collecte locale : '.get_class($e).PHP_EOL);
+    exit(1);
+}

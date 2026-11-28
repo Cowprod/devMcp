@@ -1,0 +1,11 @@
+[Unit]
+Description=Collecte locale devMCP Lab Monitor
+After=mariadb.service
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+UMask=0077
+NoNewPrivileges=true
+ExecStart=/usr/bin/php /opt/devmcp-lab-monitor/current/bin/devmcp-lab-sample

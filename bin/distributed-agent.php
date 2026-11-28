@@ -29,6 +29,14 @@ if (!extension_loaded('curl')) {
     fwrite(STDERR, "devMcp: php-curl missing\n");
     exit(1);
 }
+if (($config['lab_monitor']['enabled']??false)===true && is_file(__DIR__.'/agent-lab-monitor.php')) {
+    require_once __DIR__.'/agent-lab-monitor.php';
+    try {
+        labMonitorPoll($config,$credential);
+    } catch (Throwable $error) {
+        fwrite(STDERR,"devMcp: Lab Monitor sample unavailable\n");
+    }
+}
 $handle = curl_init($server . '/v1/agent/ping');
 $hello = ['protocol_version' => 1];
 if (is_file('/etc/devmcp/agent-projects.php') && is_file('/opt/devmcp-agent/project-active/revision')) {

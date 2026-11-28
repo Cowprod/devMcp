@@ -114,7 +114,7 @@ git -C "$STAGING/repository" -c core.hooksPath=/dev/null fetch --quiet origin "$
 git -C "$STAGING/repository" -c core.hooksPath=/dev/null checkout --quiet --detach "$AGENT_RELEASE"
 SOURCE="$STAGING/repository"
 [[ "$(git -C "$SOURCE" rev-parse HEAD)" == "$AGENT_RELEASE" ]] || { echo 'Release mismatch' >&2; exit 1; }
-files="distributed-agent.php inspect-workspace.php agent-preview-port-probe.php remote-readonly-actions.php remote-job-policy.php remote-local-policy.php hosting-queue-policy.php remote-hosting-queue.php remote-project-queue.php"
+files="distributed-agent.php agent-lab-monitor.php agent-lab-sampler.php inspect-workspace.php agent-preview-port-probe.php remote-readonly-actions.php remote-job-policy.php remote-local-policy.php hosting-queue-policy.php remote-hosting-queue.php remote-project-queue.php"
 for name in $files; do
   [[ -f "$SOURCE/bin/$name" && ! -L "$SOURCE/bin/$name" ]] || { echo "Missing agent artifact: $name" >&2; exit 1; }
   php -l "$SOURCE/bin/$name" >/dev/null

@@ -90,6 +90,26 @@ try {
             }
         }
     }
+    $lab = [];
+    $labDdl = dirname(__DIR__).'/database/lab-monitor/001_inventory.sql';
+    if (is_file($labDdl)) {
+        preg_match_all('/CREATE TABLE IF NOT EXISTS (T_[A-Z]+)\s*\(\h*\R(.*?)\R\) ENGINE/s',file_get_contents($labDdl),$labTables,PREG_SET_ORDER);
+        foreach ($labTables as [,$name,$definition]) {
+            $key = strtolower($name);
+            if (isset($known[$key]))
+                throw new RuntimeException('Lab table conflicts with the devMCP schema');
+            $known[$key] = true;
+            if (!isset($objects[$key]))
+                continue;
+            preg_match_all('/^\h+([A-Z]{3}_[A-Z0-9_]+)\h+/m',$definition,$labColumns);
+            $lab[] = $name;
+            if (array_diff($labColumns[1],$actual[$key]) || array_diff($actual[$key],$labColumns[1])
+                || $objects[$key]['TABLE_TYPE']!=='BASE TABLE' || $objects[$key]['ENGINE']!=='InnoDB')
+                $issues[$name] = 'Lab Monitor schema differs from its migration';
+        }
+        if ($lab!==[] && count($lab)!==count($labTables))
+            $issues['lab_monitor'] = 'Incomplete business schema';
+    }
     foreach ($inventory as $object) {
         if (!isset($known[strtolower($object['TABLE_NAME'])]))
             $issues[$object['TABLE_NAME']] = 'Unmapped schema object';
@@ -100,6 +120,7 @@ try {
         'tables_found'=>count(array_intersect(array_column($map, 'old'), array_keys($actual))),
         'schema_objects'=>count($inventory),
         'states'=>$states,
+        'lab_monitor_tables'=>$lab,
         'issues'=>$issues,
     ];
     if ($argc === 2) {

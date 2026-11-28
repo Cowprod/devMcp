@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Lab Monitor · devMCP</title>
+    <link rel="stylesheet" href="/lab-monitor/assets/bootstrap/css/bootstrap.min.css">
+    <link rel="stylesheet" href="/lab-monitor/assets/fontawesome/css/all.min.css">
+</head>
+<body>
+<nav class="navbar border-bottom"><div class="container">
+    <a class="navbar-brand" href="/"><i class="fa-solid fa-server me-2"></i>devMCP</a>
+</div></nav>

@@ -33,6 +33,14 @@ try {
         if(!is_array($reply)||($reply['protocol_version']??null)!==1)throw new RuntimeException('Invalid central reply');
         return $reply;
     };
+    if (($config['lab_monitor']['enabled']??false)===true && is_file(__DIR__.'/agent-lab-monitor.php')) {
+        require_once __DIR__.'/agent-lab-monitor.php';
+        try {
+            labMonitorPoll($config,$credential);
+        } catch (Throwable $error) {
+            fwrite(STDERR,"devMcp: Lab Monitor sample unavailable\n");
+        }
+    }
     $hello=$post('/v1/agent/ping',['protocol_version'=>1,'agent_version'=>'projects-v1:'.$revision]);
     if(($hello['ok']??false)!==true)throw new RuntimeException('Central ping rejected');
     $advertisedVersion='projects-v1:'.$revision;
