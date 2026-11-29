@@ -20,6 +20,8 @@ if (($_SERVER['REQUEST_URI']??'')==='/lab-monitor/stream') {
 }
 $rows=Dashboard::snapshot($aLabConfig);
 $historyEquipment=History::equipment($aLabConfig);
+$historyId=is_string($_GET['equipment']??null) && strlen($_GET['equipment'])<512
+    ? decrypt($_GET['equipment'],$aLabConfig['history_key']) : null;
 require __DIR__.'/top.php';
 ?>
 <main class="container py-4">
@@ -44,7 +46,7 @@ require __DIR__.'/top.php';
                 <label for="labHistoryEquipment" class="input-group-text">Équipement</label>
                 <select id="labHistoryEquipment" name="equipment" class="form-select">
                     <?php foreach ($historyEquipment as $asset): ?>
-                    <option value="<?= htmlspecialchars(encrypt($asset['EQU_N_ID'],$aLabConfig['history_key'])) ?>">
+                    <option value="<?= htmlspecialchars(encrypt($asset['EQU_N_ID'],$aLabConfig['history_key'])) ?>"<?= (string)$asset['EQU_N_ID']===$historyId?' selected':'' ?>>
                         <?= htmlspecialchars($asset['EQU_CH_LABEL']??'Équipement sans nom', ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8') ?>
                     </option>
                     <?php endforeach; ?>

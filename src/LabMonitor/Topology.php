@@ -4,59 +4,168 @@ declare(strict_types=1);
 namespace Cowprod\DevMcp\LabMonitor;
 
 use Cowprod\DevMcp\Distributed\Admin\AndroidSnapshot;
-use Cowprod\DevMcp\Project\CowprodPhpSocle;
 
 final class Topology
 {
-    public static function snapshot(array $config,array $layout): array
+    public static function snapshot(array $config,array &$tokens=[]): array
     {
-        $dashboard=array_column(Dashboard::snapshot($config),null,'name');
+        $key=$config['history_key'];
+        $dashboard=array_column(Dashboard::snapshot($config,true),null,'equipment_id');
         $db=Store::connect($config,'telemetry_read');
         $observations=[];
         foreach ($db->query('SELECT HOB_N_EQU_ID,HOB_DT_OBSERVATION,HOB_CH_FACTS FROM T_HOSTOBSERVATION') as $row) {
             $observations[$row['HOB_N_EQU_ID']]=['at'=>$row['HOB_DT_OBSERVATION'],
                 'facts'=>json_decode($row['HOB_CH_FACTS'],true,flags:JSON_THROW_ON_ERROR)];
         }
-        CowprodPhpSocle::chargerPourCatalogue($config['socle'],'service:lab-monitor-topology');
-        $business=Store::connect($config,'business_read');
-        $equipment=array_column(oRs('',__DIR__.'/equipment.sql','',false,'',$business),null,'EQU_CH_LABEL');
-        $android=AndroidSnapshot::read();
-        $adbDevices=$android['ok'] && $android['adb_available'] ? array_map(static fn(array $device): array => [
-            'name'=>(($device['device_name']??'') ?: $device['model']) ?: 'Appareil Android',
-            'state'=>$device['state'],'os'=>$device['android_version'],'battery'=>$device['battery_percent']??null,
-            'storage'=>$device['storage_free_gb']??null,
-        ],$android['devices']) : [];
-        $nodes=[];
-        $names=[];
-        foreach ($layout['nodes'] as $node) {
-            $key=$node['telemetry']??null;
-            $item=$key===null?null:($dashboard[$key]??null);
-            $registry=$equipment[$key]??[];
-            $node['machine']=$item===null?null:[
-                'state'=>$item['state'],'sample'=>$item['sample'],'ping'=>$item['ping'],
-                'metrics'=>array_intersect_key($item['metrics'],array_flip(['cpu_percent','load_1','memory_total','memory_used','disk_total','disk_free','uptime'])),
-                'host'=>$observations[$registry['EQU_N_ID']??0]??null,
-                'registry_os'=>$registry['MAC_CH_OS_FAMILY']??null,
-                'registry_architecture'=>$registry['MAC_CH_ARCHITECTURE']??null,
-                'agent_version'=>$registry['MAC_CH_AGENT_VERSION']??null,
-                'android'=>$key===$config['local_name'] && $android['ok']
-                    ? ['at'=>$android['generated_at_utc'],'devices'=>$adbDevices] : null,
-            ];
-            unset($node['telemetry']);
-            $nodes[]=$node;
-            if ($key!==null)
-                $names[$key]=$node['id'];
+
+        $proxmox=[];
+        foreach ($db->query('SELECT PMO_N_EQU_ID,PMO_DT_OBSERVATION,PMO_CH_STATE,PMO_CH_SAMPLE FROM T_PROXMOXOBSERVATION') as $row) {
+            $at=$row['PMO_DT_OBSERVATION'];
+            $values=json_decode($row['PMO_CH_SAMPLE'],true,flags:JSON_THROW_ON_ERROR);
+            $proxmox[$row['PMO_N_EQU_ID']]=['at'=>$at,'state'=>$row['PMO_CH_STATE'],'fresh'=>strtotime($at.' UTC')>=time()-35,
+                'metrics'=>array_map(static fn($value)=>['value'=>$value,'at'=>$at],$values)];
         }
-        $flows=Flows::snapshot($config);
+
+        $business=Inventory::connection($config,'service:lab-monitor-topology');
+        $sites=Inventory::rows($business,'site');
+        $zones=Inventory::rows($business,'zone');
+        $equipment=Inventory::rows($business,'equipment');
+        $types=Inventory::rows($business,'equipmentType');
+        $relationTypes=Inventory::rows($business,'relationType');
+        $linkTypes=Inventory::rows($business,'linkType');
+        $services=Inventory::rows($business,'service');
+        $servicesByEquipment=[];
+        foreach ($services as $service)
+            $servicesByEquipment[$service['SER_N_EQU_ID']][]=[
+                'name'=>$service['SER_CH_NAME'],'protocol'=>$service['SER_CH_PROTOCOL'],'port'=>$service['SER_N_PORT'],
+            ];
+        $linksByEquipment=[];
+        foreach (Inventory::rows($business,'link') as $link) {
+            $asset=$link['LNK_N_EQU_ID']??$services[$link['LNK_N_SER_ID']]['SER_N_EQU_ID']??null;
+            if ($asset!==null && is_string($link['LNK_CH_URL']) && in_array(strtolower((string)parse_url($link['LNK_CH_URL'],PHP_URL_SCHEME)),['http','https'],true))
+                $linksByEquipment[$asset][]=['name'=>$link['LNK_CH_NAME'],'url'=>$link['LNK_CH_URL'],
+                    'type'=>$linkTypes[$link['LNK_N_LKT_ID']]['LKT_CH_NAME']??null];
+        }
+        $registry=array_column(oRs('',__DIR__.'/equipment.sql','',false,'',$business),null,'EQU_N_ID');
+        $slug=static fn(string $section,?int $id): ?string => $id===null?null:
+            substr(hash_hmac('sha256','lab-map:'.$section.':'.$id,$key),0,32);
+        $mapSites=[];
+        foreach ($sites as $siteId=>$site)
+            $mapSites[]=['id'=>$slug('site',$siteId),'label'=>$site['SIT_CH_NAME']];
+        $mapSites[]=['id'=>'unplaced','label'=>'Hors site / Mobile'];
+        $mapZones=[];
+        foreach ($zones as $zoneId=>$zone)
+            $mapZones[]=['id'=>$slug('zone',$zoneId),'site'=>$slug('site',$zone['ZON_N_SIT_ID']),
+                'parent'=>$slug('zone',$zone['ZON_N_ZON_ID']),'label'=>$zone['ZON_CH_NAME']];
+
+        $android=AndroidSnapshot::read();
+        $adbBySerial=$android['ok']&&$android['adb_available']?array_column($android['devices'],null,'serial'):[];
+        $androidAt=$android['ok']?$android['generated_at_utc']:null;
+        $androidRecent=$androidAt!==null && ($androidTime=strtotime($androidAt))!==false && abs(time()-$androidTime)<180;
+        $relations=[];
+        $parents=[];
+        foreach (Inventory::rows($business,'relation') as $relation) {
+            $from=$relation['REL_N_EQU_SOURCE_ID'];
+            $to=$relation['REL_N_EQU_TARGET_ID'];
+            $type=$relationTypes[$relation['REL_N_RET_ID']]??null;
+            if ($type===null || !isset($equipment[$from],$equipment[$to]))
+                continue;
+            $kind=$type['RET_CH_KIND'];
+            if ($kind==='hosting' && $equipment[$from]['EQU_N_SIT_ID']===$equipment[$to]['EQU_N_SIT_ID']
+                && $equipment[$from]['EQU_N_ZON_ID']===$equipment[$to]['EQU_N_ZON_ID'])
+                $parents[$to]=$from;
+            $relations[]=['from'=>$slug('equipment',$from),'to'=>$slug('equipment',$to),'kind'=>$kind,
+                'name'=>$type['RET_CH_NAME'],'inverse'=>$type['RET_CH_INVERSE'],'note'=>$relation['REL_CH_DESCRIPTION']];
+        }
+
+        $nodes=[];
+        $machineIds=[];
+        $localId=array_search('local',array_column($equipment,'EQU_CH_LOCALKEY','EQU_N_ID'),true);
+        $centre=$localId===false?null:$slug('equipment',$localId);
+        foreach ($equipment as $id=>$record) {
+            $nodeId=$slug('equipment',$id);
+            $isCentral=$record['EQU_CH_LOCALKEY']==='local';
+            if ($record['EQU_CH_MACHINE_ID']!==null)
+                $machineIds[$record['EQU_CH_MACHINE_ID']]=$nodeId;
+            $item=$dashboard[$id]??null;
+            $agent=$registry[$id]??[];
+            $vm=$proxmox[$id]??null;
+            $agentFresh=isset($item['ping']) && strtotime($item['ping'].' UTC')>=time()-120;
+            $metrics=$item['metrics']??[];
+            $last=$item['sample']??null;
+            $state=$item['state']??'Non supervisé';
+            if ($vm!==null && ($vm['fresh'] || $state==='Non supervisé')) {
+                if (!in_array($state,['Désactivé','En maintenance'],true)) {
+                    $state=match ($vm['fresh']?$vm['state']:'unknown') {
+                        'online'=>'En ligne','offline'=>'Hors ligne',default=>'Inconnu',
+                    };
+                }
+                if ($vm['fresh'] && $vm['state']==='online') {
+                    foreach ($vm['metrics'] as $code=>$metric)
+                        if (!isset($metrics[$code]) || strtotime($metrics[$code]['at'].' UTC')<time()-120)
+                            $metrics[$code]=$metric;
+                    $last=max($last??'',$vm['at']);
+                }
+            }
+            $match=$adbBySerial[$record['EQU_CH_SERIAL']??'']??null;
+            $adb=$match===null?null:[
+                'state'=>$match['state'],'os'=>$match['android_version'],'battery'=>$match['battery_percent']??null,
+                'storage'=>$match['storage_free_gb']??null,'at'=>$androidAt,
+            ];
+            if ($adb!==null && $androidRecent && $adb['state']==='device' && $centre!==null)
+                $relations[]=['from'=>$centre,'to'=>$nodeId,'kind'=>'observed','name'=>'Détecté par ADB',
+                    'inverse'=>'Détecté sur','note'=>null];
+            $tokens[$id]??=[
+                Inventory::token($id,'equipment',$key),
+                encrypt($id,$key),
+            ];
+            $site=$record['EQU_N_SIT_ID'];
+            $zone=$record['EQU_N_ZON_ID'];
+            $equType=$types[$record['EQU_N_EQT_ID']]['EQT_CH_NAME']??'Équipement';
+            $nodes[]=[
+                'id'=>$nodeId,'site'=>$slug('site',$site)??'unplaced','zone'=>$slug('zone',$zone),
+                'parent'=>$slug('equipment',$parents[$id]??null),'label'=>$record['EQU_CH_LABEL'],'kind'=>$equType,
+                'siteLabel'=>$sites[$site]['SIT_CH_NAME']??'Sans site déclaré','zoneLabel'=>$zones[$zone]['ZON_CH_NAME']??null,
+                'services'=>$servicesByEquipment[$id]??[],'links'=>$linksByEquipment[$id]??[],
+                'owner'=>$record['EQU_CH_OWNER'],'user'=>$record['EQU_CH_USER'],'description'=>$record['EQU_CH_DESCRIPTION'],
+                'brand'=>$record['EQU_CH_BRAND'],'model'=>$record['EQU_CH_MODEL'],'disposition'=>$record['EQU_CH_DISPOSITION'],
+                'dispositionLabel'=>Inventory::CHOICES['disposition'][$record['EQU_CH_DISPOSITION']]??null,
+                'edit'=>$tokens[$id][0],'history'=>$tokens[$id][1],'adb'=>$adb,'adbLive'=>$androidRecent && $adb!==null && $adb['state']==='device',
+                'state'=>$state,
+                'machine'=>($isCentral || $record['EQU_CH_MACHINE_ID']!==null || isset($observations[$id]) || $vm!==null)?[
+                    'state'=>$state,'sample'=>$last,'ping'=>$item['ping']??null,'agent_live'=>$agentFresh,
+                    'metrics'=>$metrics,'proxmox'=>$vm===null?null:['at'=>$vm['at'],'fresh'=>$vm['fresh'],'state'=>$vm['state']],
+                    'host'=>$observations[$id]??null,
+                    'registry_os'=>$agent['MAC_CH_OS_FAMILY']??null,
+                    'registry_architecture'=>$agent['MAC_CH_ARCHITECTURE']??null,
+                    'agent_version'=>$agent['MAC_CH_AGENT_VERSION']??null,
+                    'android'=>$isCentral && $android['ok'] ? ['at'=>$androidAt,'fresh'=>$androidRecent,
+                        'devices'=>array_map(static fn(array $device): array => [
+                            'name'=>(($device['device_name']??'')?:$device['model'])?:'Appareil Android',
+                            'state'=>$device['state'],'os'=>$device['android_version'],'battery'=>$device['battery_percent']??null,
+                            'storage'=>$device['storage_free_gb']??null,
+                        ],$adbBySerial ? array_values($adbBySerial):[])] : null,
+                ]:null,
+            ];
+        }
+
+        $flows=Flows::snapshot($config,true);
         $jobs=[];
         foreach ($flows['jobs'] as $job) {
-            $jobs[]=$job+['node'=>$names[$job['target']??'']??null];
+            $node=$machineIds[$job['machine_id']??'']??null;
+            unset($job['machine_id']);
+            $jobs[]=$job+['node'=>$node];
         }
         $traffic=[];
         foreach ($flows['traffic'] as $link) {
-            $traffic[]=$link+['node'=>$names[$link['source']]??null];
+            $node=$slug('equipment',(int)$link['equipment_id']);
+            unset($link['equipment_id']);
+            $traffic[]=$link+['node'=>$node];
         }
-        return ['sites'=>$layout['sites'],'nodes'=>$nodes,'centre'=>$names[$flows['centre']]??null,
-            'jobs'=>$jobs,'traffic'=>$traffic];
+        $nodeFor=static fn(?int $id): ?string=>$slug('equipment',$id);
+        return ['sites'=>$mapSites,'zones'=>$mapZones,'nodes'=>$nodes,'relations'=>$relations,'centre'=>$centre,
+            'jobs'=>$jobs,'traffic'=>$traffic,
+            'events'=>Activity::snapshot($business,$db,$nodeFor),'alerts'=>AlertMonitor::snapshot($db,$nodeFor),
+            'refreshed'=>gmdate('c')];
     }
 }

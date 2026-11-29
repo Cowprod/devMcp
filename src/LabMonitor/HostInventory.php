@@ -57,6 +57,32 @@ final class HostInventory
 
     public static function persist(PDO $db,int $id,array $facts): void
     {
+        $previous=$db->prepare('SELECT HOB_CH_FACTS FROM T_HOSTOBSERVATION WHERE HOB_N_EQU_ID=? FOR UPDATE');
+        $previous->execute([$id]);
+        $stored=$previous->fetchColumn();
+        $previous->closeCursor();
+        if (is_string($stored)) {
+            $old=json_decode($stored,true,flags:JSON_THROW_ON_ERROR);
+            $addresses=static fn(array $data): array=>array_values(array_unique(array_map(
+                static fn(array $a): string=>$a['interface'].' · '.$a['address'].'/'.$a['prefix'],
+                array_filter($data['addresses']??[],static fn(array $a): bool => !str_starts_with($a['address'],'fe80:') &&
+                    !str_starts_with($a['address'],'127.') && $a['address']!=='::1')
+            )));
+            $oldIp=$addresses($old); $newIp=$addresses($facts);
+            if (array_diff($oldIp,$newIp)!==[] || array_diff($newIp,$oldIp)!==[])
+                Activity::event($db,$id,'agent_inventory','address_changed',[
+                    'added'=>array_values(array_diff($newIp,$oldIp)),'removed'=>array_values(array_diff($oldIp,$newIp)),
+                ]);
+            $usb=static fn(array $data): array=>array_count_values(array_column(array_filter($data['devices']??[],
+                static fn(array $item): bool=>$item['type']==='USB'),'name'));
+            $before=$usb($old);$after=$usb($facts);
+            foreach ($before+$after as $name=>$count) {
+                $difference=($after[$name]??0)-($before[$name]??0);
+                if ($difference!==0)
+                    Activity::event($db,$id,'agent_inventory',$difference>0?'usb_attached':'usb_detached',
+                        ['label'=>$name,'count'=>abs($difference)]);
+            }
+        }
         $db->prepare('INSERT INTO T_HOSTOBSERVATION (HOB_N_EQU_ID,HOB_DT_OBSERVATION,HOB_CH_FACTS)
             VALUES (?,UTC_TIMESTAMP(6),?) ON DUPLICATE KEY UPDATE
             HOB_DT_OBSERVATION=VALUES(HOB_DT_OBSERVATION),HOB_CH_FACTS=VALUES(HOB_CH_FACTS)')

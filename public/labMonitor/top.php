@@ -11,8 +11,10 @@
 <body>
 <nav class="navbar border-bottom"><div class="container">
     <a class="navbar-brand" href="/"><i class="fa-solid fa-server me-2"></i>devMCP</a>
-    <div class="d-flex gap-3">
+    <div class="d-flex flex-wrap gap-3">
         <a class="nav-link" href="/lab-monitor/topology">Carte du Lab</a>
+        <a class="nav-link" href="/lab-monitor/inventory">Inventaire</a>
+        <a class="nav-link" href="/lab-monitor/plans">Plans</a>
         <a class="nav-link" href="/lab-monitor/">Mesures</a>
         <a class="nav-link" href="/lab-monitor/flows">Flux</a>
     </div>

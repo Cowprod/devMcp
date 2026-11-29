@@ -1,0 +1,12 @@
+[Unit]
+Description=Collecte Proxmox en lecture seule pour devMCP Lab Monitor
+After=network-online.target mariadb.service
+ConditionPathExists=/etc/devmcp-admin/lab-monitor-proxmox.php
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+UMask=0077
+NoNewPrivileges=true
+ExecStart=/usr/bin/php /opt/devmcp-lab-monitor/current/bin/devmcp-lab-proxmox

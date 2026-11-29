@@ -1,0 +1,17 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__).'/vendor/autoload.php';
+
+use Cowprod\DevMcp\LabMonitor\Proxmox;
+
+try {
+    $config=require '/etc/devmcp-admin/lab-monitor.php';
+    $targets=require '/etc/devmcp-admin/lab-monitor-proxmox.php';
+    if (Proxmox::collect($config,$targets)===0)
+        throw new RuntimeException('Aucun équipement Proxmox relevé.');
+} catch (Throwable $error) {
+    fwrite(STDERR,'Collecte Proxmox : '.$error->getMessage().PHP_EOL);
+    exit(1);
+}

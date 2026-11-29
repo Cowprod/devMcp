@@ -31,3 +31,52 @@
 .lab-activity a { color:var(--cyan); }
 @media(max-width:900px) { .lab-layout{grid-template-columns:1fr;} }
 @media(max-width:540px) { .lab-sites{grid-template-columns:1fr;} .lab-panel{padding:8px;} .lab-panel span{font-size:.76rem;} }
+
+.lab-topology [hidden] { display:none!important; }
+.lab-topology .lab-summary { grid-template-columns:repeat(auto-fit,minmax(126px,1fr)); }
+.lab-topology .lab-layout {
+    grid-template-columns:minmax(150px,0.55fr) minmax(0,2.3fr) minmax(230px,0.9fr);
+    grid-template-areas:"sites map detail" "sites activity detail";
+}
+.lab-layout.details-first { grid-template-columns:minmax(230px,.9fr) minmax(0,2.3fr) minmax(150px,.55fr); grid-template-areas:"detail map sites" "detail activity sites"; }
+.lab-layout.no-sites { grid-template-columns:minmax(0,2.3fr) minmax(230px,.9fr); grid-template-areas:"map detail" "activity detail"; }
+.lab-layout.no-side { grid-template-columns:minmax(150px,.55fr) minmax(0,2.3fr); grid-template-areas:"sites map" "sites activity"; }
+.lab-layout.no-sites.no-side { grid-template-columns:minmax(0,1fr); grid-template-areas:"map" "activity"; }
+.lab-map-area { grid-area:map; overflow:hidden; }
+.lab-site-panel { grid-area:sites; }
+.lab-side { grid-area:detail; display:grid; gap:12px; min-width:0; }
+.lab-activity { grid-area:activity; min-width:0; }
+.lab-map-viewport { overflow:auto; max-height:68vh; min-height:16rem; overscroll-behavior:contain; }
+.lab-map { min-inline-size:100%; padding:4px; }
+.lab-topology .lab-sites { grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); }
+.lab-topology .lab-root-list { grid-template-columns:repeat(auto-fit,minmax(min(148px,100%),1fr)); }
+.lab-topology .lab-zone { grid-column:1/-1; padding:.5rem; border:1px solid var(--border); border-radius:.6rem; min-width:0; }
+.lab-zone .lab-zone { margin-top:.35rem; }
+.lab-topology.compact .lab-node { padding:.4rem; }
+.lab-topology.compact .lab-root-list { grid-template-columns:repeat(auto-fit,minmax(min(132px,100%),1fr)); }
+.lab-topology.compact .lab-summary strong { font-size:1.2rem; }
+.lab-controls .form-control,.lab-controls .form-select { width:auto; max-width:100%; }
+.lab-legend { display:flex; flex-wrap:wrap; gap:.35rem .75rem; }
+.lab-legend span::before { content:""; display:inline-block; width:16px; border-top:2px solid var(--edge); vertical-align:middle; margin-right:.35rem; }
+.lab-preferences { color:#eef5ff; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:1rem; width:min(460px,calc(100vw - 24px)); }
+.lab-preferences::backdrop { background:rgba(4,12,25,.68); }
+.lab-summary,.lab-side .lab-panel { overflow-wrap:anywhere; }
+.lab-site-filter { text-align:left; }
+.lab-site-filter[aria-pressed=true] { border-color:var(--cyan); }
+@media(max-width:1150px) {
+ .lab-topology .lab-layout { grid-template-columns:minmax(0,2fr) minmax(210px,1fr); grid-template-areas:"sites sites" "map detail" "activity detail"; }
+ .lab-topology .lab-layout.details-first:not(.no-sites) { grid-template-areas:"sites sites" "detail map" "detail activity"; grid-template-columns:minmax(210px,1fr) minmax(0,2fr); }
+ .lab-topology .lab-layout.no-sites { grid-template-areas:"map detail" "activity detail"; }
+ .lab-topology .lab-layout.no-side { grid-template-columns:minmax(0,1fr); grid-template-areas:"sites" "map" "activity"; }
+ .lab-topology .lab-layout.no-sites.no-side { grid-template-areas:"map" "activity"; }
+ .lab-site-panel #mapSiteList { display:flex!important; flex-wrap:wrap; }
+}
+@media(max-width:690px) {
+ .lab-topology .lab-layout,.lab-topology .lab-layout.details-first:not(.no-sites),.lab-topology .lab-layout.no-sites,.lab-topology .lab-layout.no-side,.lab-topology .lab-layout.no-sites.no-side {
+     grid-template-columns:minmax(0,1fr); grid-template-areas:"sites" "map" "detail" "activity";
+ }
+ .lab-topology .lab-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .lab-map-viewport { max-height:56vh; }
+ .lab-topology .btn-group { flex-wrap:wrap; }
+ .lab-topology .lab-sites { grid-template-columns:minmax(0,1fr); }
+}

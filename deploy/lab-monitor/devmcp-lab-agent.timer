@@ -1,0 +1,10 @@
+[Unit]
+Description=Collecte télémétrique devMCP toutes les dix secondes
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -8,11 +8,16 @@ use PDO;
 
 final class Flows
 {
-    public static function snapshot(array $config): array
+    public static function snapshot(array $config,bool $internal=false): array
     {
         CowprodPhpSocle::chargerPourCatalogue($config['socle'],'service:lab-monitor-flows');
         $business=Store::connect($config,'business_read');
         $jobs=oRs('',__DIR__.'/flows.sql','',false,'',$business);
+        if (!$internal) {
+            foreach ($jobs as &$job)
+                unset($job['machine_id']);
+            unset($job);
+        }
         $equipment=array_column(oRs('',__DIR__.'/equipment.sql','',false,'',$business),null,'EQU_N_ID');
         $metric=getField('MTT_N_ID','T_METRICTYPE',"WHERE MTT_CH_CURRENTKEY='telemetry_http_body_bytes'
             AND MTT_BL_ACTIVE=1 AND MTT_DT_SUPPRESSION IS NULL",$business);
@@ -29,7 +34,7 @@ final class Flows
                 if ($asset===null || $asset['EQU_CH_MACHINE_ID']===null)
                     continue;
                 $traffic[]=['source'=>$asset['EQU_CH_LABEL'],'bytes'=>(int)$row['total'],
-                    'requests'=>(int)$row['requests'],'last'=>$row['last_received']];
+                    'requests'=>(int)$row['requests'],'last'=>$row['last_received']] + ($internal?['equipment_id'=>$row['MTS_N_EQU_ID']]:[]);
             }
         }
         return ['centre'=>$config['local_name'],'jobs'=>$jobs,'traffic'=>$traffic];

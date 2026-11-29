@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Cowprod\DevMcp\LabMonitor\Sampler;
 use Cowprod\DevMcp\LabMonitor\HardwareSampler;
 use Cowprod\DevMcp\LabMonitor\Store;
+use Cowprod\DevMcp\LabMonitor\AlertMonitor;
 
 require dirname(__DIR__).'/vendor/autoload.php';
 require __DIR__.'/agent-lab-sampler.php';
@@ -19,6 +20,7 @@ try {
         file_put_contents($hardwareClock,(string)time(),LOCK_EX);
     if ($disk)
         file_put_contents($clock,(string)time(),LOCK_EX);
+    AlertMonitor::evaluate($config);
 } catch (Throwable $e) {
     fwrite(STDERR,'Lab Monitor collecte locale : '.get_class($e).PHP_EOL);
     exit(1);

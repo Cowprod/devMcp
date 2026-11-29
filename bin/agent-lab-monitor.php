@@ -27,7 +27,7 @@ function labMonitorPoll(array $config,string $credential): void
         $batch=array_values(array_filter(is_array($old)?$old:[],static fn($row)=>isset($row['at']) && strtotime($row['at'])>=time()-86390));
         $batch=array_slice([...$batch,$sample],-60);
         $payload=['protocol_version'=>1,'samples'=>$batch];
-        $hardware=$now-(int)@file_get_contents($directory.'/hardware-at')>=300;
+        $hardware=$now-(int)@file_get_contents($directory.'/hardware-at')>=max(10,(int)($options['hardware_seconds']??60));
         if ($hardware)
             $payload['inventory']=HardwareSampler::read();
         $body=json_encode($payload,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
@@ -56,5 +56,22 @@ function labMonitorPoll(array $config,string $credential): void
         }
     } finally {
         fclose($lock);
+    }
+}
+
+// The job agent also includes this file. A dedicated scheduler can run only
+// collection using the same credentials, state and nonblocking collection lock.
+if (PHP_SAPI==='cli' && realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {
+    try {
+        $path=$argv[1]??'/etc/devmcp/agent.php';
+        $config=require $path;
+        $credential=trim((string)file_get_contents($config['credential_file']));
+        if (!preg_match('/^[a-f0-9]{64}$/D',$credential)
+            || !preg_match('/^[a-f0-9]{32}$/D',$config['machine_id']??''))
+            throw new RuntimeException('Identité agent invalide');
+        labMonitorPoll($config,$credential);
+    } catch (Throwable $error) {
+        fwrite(STDERR,"Collecte Lab Monitor indisponible\n");
+        exit(1);
     }
 }

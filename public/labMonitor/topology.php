@@ -5,7 +5,7 @@ require __DIR__.'/secure.php';
 
 use Cowprod\DevMcp\LabMonitor\Topology;
 
-$layout=require '/etc/devmcp-admin/lab-monitor-layout.php';
+$tokens=[];
 if (($_SERVER['REQUEST_URI']??'')==='/lab-monitor/topology/stream') {
     header('Content-Type: text/event-stream; charset=utf-8');
     header('X-Accel-Buffering: no');
@@ -14,7 +14,7 @@ if (($_SERVER['REQUEST_URI']??'')==='/lab-monitor/topology/stream') {
     $previous=null;
     echo "retry: 1000\n\n";
     for ($i=0;$i<4 && !connection_aborted();++$i) {
-        $json=json_encode(Topology::snapshot($aLabConfig,$layout),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+        $json=json_encode(Topology::snapshot($aLabConfig,$tokens),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
         echo $json!==$previous ? "data: ".$json."\n\n" : ": heartbeat\n\n";
         $previous=$json;
         flush();
@@ -23,39 +23,98 @@ if (($_SERVER['REQUEST_URI']??'')==='/lab-monitor/topology/stream') {
     }
     exit;
 }
-$initial=Topology::snapshot($aLabConfig,$layout);
-header('Content-Security-Policy: default-src \'self\'; style-src \'self\'; script-src \'self\'; connect-src \'self\'; object-src \'none\'; frame-ancestors \'none\'');
+$initial=Topology::snapshot($aLabConfig,$tokens);
+header('Content-Security-Policy: default-src \'self\'; style-src \'self\'; img-src \'self\' data:; script-src \'self\'; connect-src \'self\'; object-src \'none\'; frame-ancestors \'none\'');
 require __DIR__.'/top.php';
 ?>
-<main class="container lab-topology py-4">
-    <div class="d-flex align-items-start justify-content-between flex-wrap gap-3 mb-3">
-        <div><h1 class="h2 mb-1">Carte du Lab</h1><p class="mb-0">Sites, équipements et flux observés</p></div>
-        <p id="mapLive" class="lab-live mb-0" role="status">Connexion au direct…</p>
+<main class="container-fluid lab-topology px-3 px-xl-4 py-3">
+    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+        <div><h1 class="h2 mb-1">Carte du Lab</h1><p id="mapUpdated" class="small lab-muted mb-0"></p></div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <p id="mapLive" class="lab-live mb-0" role="status">Connexion au direct…</p>
+            <button id="mapConfigure" type="button" class="btn btn-secondary btn-sm"><i class="fa-solid fa-sliders me-2"></i>Disposition</button>
+        </div>
     </div>
-    <div class="lab-summary mb-3" id="mapSummary" aria-live="polite"></div>
-    <div class="lab-layout">
-        <section class="lab-map-area" aria-label="Carte des équipements">
-            <div class="lab-controls mb-3">
-                <div class="btn-group btn-group-sm" role="group" aria-label="Flux affichés">
-                    <button type="button" class="btn btn-secondary" data-layer="work" aria-pressed="false">Tâches</button>
-                    <button type="button" class="btn btn-secondary" data-layer="traffic" aria-pressed="true">Collecte HTTPS</button>
-                </div>
-                <span id="mapLegend" class="small">Les traits indiquent les envois de télémétrie HTTPS.</span>
+    <div class="lab-summary mb-3" id="mapSummary"></div>
+    <dialog id="mapPreferences" class="lab-preferences">
+        <form method="dialog">
+            <h2 class="h5">Disposition du tableau de bord</h2>
+            <fieldset class="mb-3">
+                <legend class="fs-6">Panneaux visibles</legend>
+                <?php foreach (['sites'=>'Sites','details'=>'Fiche équipement','activity'=>'Activité','telemetry'=>'Aperçu télémétrique','alerts'=>'Alertes'] as $block=>$label): ?>
+                <div class="form-check form-switch"><input id="pref-<?= $block ?>" class="form-check-input" type="checkbox" name="<?= $block ?>"><label for="pref-<?= $block ?>" class="form-check-label"><?= $label ?></label></div>
+                <?php endforeach; ?>
+            </fieldset>
+            <div class="input-group mb-2">
+                <label class="input-group-text" for="mapPanelOrder">Panneaux latéraux</label>
+                <select class="form-select" id="mapPanelOrder" name="order"><option value="sites-first">Sites à gauche</option><option value="details-first">Fiche à gauche</option></select>
             </div>
-            <div class="lab-map" id="labMap">
-                <div class="lab-sites" id="mapSites"></div>
-                <canvas class="lab-edges" id="mapEdges" aria-hidden="true"></canvas>
+            <div class="input-group mb-3">
+                <label class="input-group-text" for="mapDensity">Densité</label>
+                <select class="form-select" id="mapDensity" name="density"><option value="normal">Standard</option><option value="compact">Compacte</option></select>
+            </div>
+            <div class="d-flex justify-content-end gap-2"><button id="mapReset" type="button" class="btn btn-secondary">Réinitialiser</button><button class="btn btn-success">Fermer</button></div>
+        </form>
+    </dialog>
+    <div class="lab-layout">
+        <section class="lab-panel lab-site-panel" id="mapSitePanel" aria-label="Sites">
+            <h2 class="h5">Sites</h2><div id="mapSiteList" class="d-grid gap-2"></div>
+        </section>
+        <section class="lab-map-area lab-panel" aria-label="Carte des équipements">
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                <h2 class="h5 mb-0">Topologie et flux</h2>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Zoom">
+                    <button id="mapZoomOut" type="button" class="btn btn-secondary" aria-label="Réduire">−</button>
+                    <button id="mapRecenter" type="button" class="btn btn-secondary">Recentrer</button>
+                    <button id="mapZoomIn" type="button" class="btn btn-secondary" aria-label="Agrandir">+</button>
+                </div>
+            </div>
+            <div class="lab-controls mb-2">
+                <div class="btn-group btn-group-sm" role="group" aria-label="Flux affichés">
+                    <button type="button" class="btn btn-secondary" data-layer="overview">Tous</button>
+                    <button type="button" class="btn btn-secondary" data-layer="relations">Relations</button>
+                    <button type="button" class="btn btn-secondary" data-layer="work">Tâches</button>
+                    <button type="button" class="btn btn-secondary" data-layer="traffic">Collecte HTTPS</button>
+                    <button type="button" class="btn btn-secondary" data-layer="none">Masquer les flux</button>
+                </div>
+            </div>
+            <form id="mapFilters" class="lab-controls mb-2" aria-label="Filtres d’équipements">
+                <select class="form-select form-select-sm" id="mapSiteFilter" name="site" aria-label="Site"><option value="">Tous les sites</option></select>
+                <input class="form-control form-control-sm" type="search" name="search" aria-label="Rechercher un équipement" placeholder="Rechercher un équipement">
+                <details>
+                    <summary class="small">Affichage</summary>
+                    <?php foreach (['vm'=>'VM','peripherals'=>'Périphériques','networks'=>'Équipements réseau','metrics'=>'Métriques',
+                        'offline'=>'Hors ligne','unmonitored'=>'Non supervisés'] as $k=>$label): ?>
+                        <label class="form-check form-switch small"><input class="form-check-input" type="checkbox" name="<?= $k ?>" checked><?= $label ?></label>
+                    <?php endforeach; ?>
+                </details>
+            </form>
+            <div id="mapLegend" class="lab-legend small mb-2"></div>
+            <div id="mapViewport" class="lab-map-viewport" tabindex="0" aria-label="Zone de défilement de la carte">
+                <div class="lab-map" id="labMap">
+                    <div class="lab-sites" id="mapSites"></div>
+                    <canvas class="lab-edges" id="mapEdges" aria-hidden="true"></canvas>
+                </div>
             </div>
         </section>
-        <aside class="lab-details" id="mapDetails" aria-label="Fiche de la machine"></aside>
-    </div>
-    <section class="mt-4 lab-activity" aria-labelledby="mapActivityTitle">
-        <div class="d-flex justify-content-between flex-wrap gap-2 mb-2">
-            <h2 class="h5 mb-0" id="mapActivityTitle">Activité devMCP récente</h2>
-            <a href="/lab-monitor/flows">Ouvrir le journal des flux</a>
+        <div class="lab-side">
+            <aside class="lab-details" id="mapDetails" aria-label="Fiche de l’équipement"></aside>
+            <section class="lab-panel" id="mapTelemetry" aria-label="Aperçu télémétrique"></section>
+            <section class="lab-panel" id="mapAlerts" aria-label="Alertes actives"></section>
         </div>
-        <div id="mapJobs"></div>
-    </section>
+        <section class="lab-activity" id="mapActivity" aria-labelledby="mapActivityTitle">
+            <div class="d-flex justify-content-between flex-wrap gap-2 mb-2">
+                <h2 class="h5 mb-0" id="mapActivityTitle">Activité récente</h2>
+                <a href="/lab-monitor/flows">Ouvrir le journal des flux</a>
+            </div>
+            <form id="mapActivityFilters" class="lab-controls mb-2" aria-label="Filtres du journal">
+                <input class="form-control form-control-sm" type="search" name="machine" aria-label="Nom de machine" placeholder="Machine">
+                <input class="form-control form-control-sm" type="search" name="project" aria-label="Nom de projet" placeholder="Projet">
+                <select class="form-select form-select-sm" name="event" aria-label="Type d’événement"><option value="">Tous les événements</option><option value="active">Tâches actives</option><option value="error">Tâches en échec</option><option value="succeeded">Tâches réussies</option><option value="inventory">Inventaire</option><option value="alerts">Alertes</option><option value="infrastructure">Machines, IP et USB</option></select>
+            </form>
+            <div id="mapJobs"></div>
+        </section>
+    </div>
     <script id="topologyInitial" type="application/json"><?= json_encode($initial,JSON_THROW_ON_ERROR|JSON_HEX_TAG|JSON_HEX_AMP|JSON_INVALID_UTF8_SUBSTITUTE) ?></script>
 </main>
 <script src="/lab-monitor/topology.js" defer></script>

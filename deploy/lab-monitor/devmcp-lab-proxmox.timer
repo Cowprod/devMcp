@@ -1,0 +1,10 @@
+[Unit]
+Description=Relevé périodique Proxmox pour devMCP Lab Monitor
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,54 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__).'/vendor/autoload.php';
+
+use Cowprod\DevMcp\LabMonitor\Inventory;
+
+if (PHP_SAPI!=='cli' || $argc!==2 || !is_readable($argv[1]))
+    exit(2);
+$config=require '/etc/devmcp-admin/lab-monitor.php';
+$input=json_decode(file_get_contents($argv[1]),true,flags:JSON_THROW_ON_ERROR);
+$actor='service:lab-monitor-inventory-import';
+$db=Inventory::connection($config,$actor,true);
+
+$counts=Inventory::transaction($db,$actor,function () use ($input,$db): array {
+    if (Inventory::rows($db,'site')!==[] || Inventory::rows($db,'relation')!==[])
+        throw new RuntimeException('L’import initial exige un inventaire géographique vierge.');
+
+    $sites=[];
+    foreach ($input['sites'] as $key=>$name)
+        $sites[$key]=Inventory::save($db,'site',null,['CH_NAME'=>$name]);
+
+    $types=array_column(Inventory::rows($db,'equipmentType'),'EQT_N_ID','EQT_CH_NAME');
+    $relationTypes=[];
+    $existing=array_column(Inventory::rows($db,'relationType'),'RET_N_ID','RET_CH_NAME');
+    foreach ($input['relationTypes'] as $key=>[$name,$inverse,$kind])
+        $relationTypes[$key]=Inventory::save($db,'relationType',isset($existing[$name])?(int)$existing[$name]:null,
+            ['CH_NAME'=>$name,'CH_INVERSE'=>$inverse,'CH_KIND'=>$kind]);
+
+    $existing=array_column(Inventory::rows($db,'equipment'),'EQU_N_ID','EQU_CH_LABEL');
+    $equipment=[];
+    foreach ($input['equipment'] as $key=>$item) {
+        $site=$item['site']??null;
+        $type=$item['type'];
+        $types[$type]??=Inventory::save($db,'equipmentType',null,['CH_NAME'=>$type]);
+        if (isset($item['existing']) && !isset($existing[$item['existing']]))
+            throw new RuntimeException('Une fiche devMCP de l’inventaire initial est absente.');
+        $id=isset($item['existing'])?(int)$existing[$item['existing']]:null;
+        $equipment[$key]=Inventory::save($db,'equipment',$id,[
+            'CH_NAME'=>$item['name'],'N_EQT_ID'=>(int)$types[$type],'N_SIT_ID'=>$site===null?null:$sites[$site],
+            'CH_BRAND'=>$item['brand']??null,'CH_MODEL'=>$item['model']??null,'CH_SERIAL'=>$item['serial']??null,
+            'CH_OWNER'=>$item['owner']??null,'CH_DESCRIPTION'=>$item['description']??null,
+            'CH_DISPOSITION'=>$item['disposition']??'in_service',
+        ]);
+    }
+    foreach ($input['relations'] as [$from,$relation,$to]) {
+        Inventory::save($db,'relation',null,[
+            'N_EQU_SOURCE_ID'=>$equipment[$from],'N_RET_ID'=>$relationTypes[$relation],'N_EQU_TARGET_ID'=>$equipment[$to],
+        ]);
+    }
+    return [count($sites),count($equipment),count($input['relations'])];
+});
+printf("%d sites, %d équipements et %d relations importés.\n",...$counts);

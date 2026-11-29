@@ -1,0 +1,22 @@
+# Lab Monitor
+
+La carte, les mesures, l’inventaire et les plans partagent les équipements de `T_EQUIPMENT`. Les fiches liées à devMCP conservent leur identifiant et le lien au registre `T_MACHINE`. Les zones décrivent le lieu et les relations décrivent les liens techniques. Les deux se modifient indépendamment.
+
+## Déploiement
+
+- `deploy/lab-monitor/upgrade-inventory.sh SOURCE [INVENTAIRE_PRIVÉ_JSON]` sauvegarde les tables concernées et la configuration nginx, applique les ajouts SQL, vérifie la projection avec le compte web et active la version. L’import initial est transactionnel et réservé à un inventaire géographique vierge. Les vraies données d’import restent sur le domaine privé.
+- `lab-monitor-proxmox.example.php` décrit la configuration privée du collecteur Proxmox. Utiliser un jeton séparé avec les seuls droits `Sys.Audit` et `VM.Audit`, l’AC de l’hyperviseur et le nom de son certificat. La configuration associe une ressource Proxmox et son nom vérifié à un identifiant d’équipement. Installer puis activer le timer fourni sur le serveur de collecte.
+- La collecte sur un agent existant peut s’exécuter séparément du traitement des tâches. Le timer Linux appelle le script livré dans l’agent. Sur macOS, `configure-macos-telemetry.php` utilise le lanceur déjà associé à l’agent pour configurer son ordonnanceur. Les deux partagent les identifiants, l’état et le verrou de collecte de l’agent.
+- L’accès web utilise HTTPS et la session d’administration. Un jeton CSRF protège les écritures. Les jetons d’édition sont chiffrés et les identifiants de la carte sont des pseudonymes stables.
+
+## Exploitation
+
+- **Disposition** mémorise les panneaux, leur ordre, la densité, les filtres d’affichage et le zoom dans le navigateur. La grille s’adapte à la largeur disponible.
+- Les plans vierges sont associés à un site ou une zone. L’utilisateur place les équipements. Les positions, dimensions et rotations sont stockées côté serveur.
+- Les relations déclarées, les tâches et les réceptions HTTPS ont des tracés distincts. Les compteurs des interfaces virtuelles Proxmox donnent un débit agrégé par VM. Ces taux ne permettent pas de déduire des pairs réseau. L’animation d’une tâche correspond à un état pris en charge ou en cours. L’animation de collecte correspond à un envoi authentifié récent.
+- Le journal rapproche les événements de collecte, les tâches et les écritures historisées. L’alerte de disque utilise une mesure récente et l’alerte de collecte se déclenche après interruption d’un agent qui a déjà transmis. Les alertes sont visibles sur la carte.
+- Les modifications métier et les déplacements utilisent `historiseTable()`. L’archivage protège les références de l’inventaire et conserve les lignes. Une insertion complète est nécessaire pour les lignes avec clés étrangères ou champs requis dès l’insertion, notamment zone, relation et position de plan. Les observations, mesures et événements techniques sont stockés dans la base télémétrique avec la politique de rétention du Lab.
+
+## Fréquences
+
+Le serveur local et Proxmox échantillonnent avec une cadence cible de dix secondes. Sur les agents, un ordonnanceur dédié permet la même cadence lorsqu’il est installé. L’espace disque et l’inventaire matériel sont vérifiés avec une cadence nominale d’une minute. La page de carte actualise son affichage via SSE toutes les cinq secondes.

@@ -7,7 +7,7 @@ use Cowprod\DevMcp\Project\CowprodPhpSocle;
 
 final class Dashboard
 {
-    public static function snapshot(array $config): array
+    public static function snapshot(array $config,bool $internal=false): array
     {
         CowprodPhpSocle::chargerPourCatalogue($config['socle'],'service:lab-monitor-dashboard');
         $business=Store::connect($config,'business_read');
@@ -36,7 +36,8 @@ final class Dashboard
                 default=>'En ligne',
             };
             $cards[]=['name'=>$item['EQU_CH_LABEL']??'Équipement sans nom','state'=>$state,
-                'sample'=>$sample,'ping'=>$ping,'metrics'=>$id===null?[]:($current[$id]??[])];
+                'sample'=>$sample,'ping'=>$ping,'metrics'=>$id===null?[]:($current[$id]??[])]
+                + ($internal?['equipment_id'=>$id,'machine_id'=>$item['EQU_CH_MACHINE_ID']]:[]);
         }
         return $cards;
     }

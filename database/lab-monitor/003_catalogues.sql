@@ -29,4 +29,8 @@ ON DUPLICATE KEY UPDATE MTT_CH_KEY=MTT_CH_KEY;
 INSERT INTO T_METRICTYPE (MTT_CH_KEY,MTT_CH_NAME,MTT_CH_UNIT,MTT_DT_CREATION,MTT_CH_CREATION,MTT_N_ORDER)
 VALUES ('telemetry_http_body_bytes','Corps HTTP de collecte reçu','o',UTC_TIMESTAMP(6),'service:lab-monitor-migration',80)
 ON DUPLICATE KEY UPDATE MTT_CH_KEY=MTT_CH_KEY;
+INSERT INTO T_METRICTYPE (MTT_CH_KEY,MTT_CH_NAME,MTT_CH_UNIT,MTT_DT_CREATION,MTT_CH_CREATION,MTT_N_ORDER)
+VALUES ('network_rx_bytes_second','Débit entrant mesuré','o/s',UTC_TIMESTAMP(6),'service:lab-monitor-migration',90),
+       ('network_tx_bytes_second','Débit sortant mesuré','o/s',UTC_TIMESTAMP(6),'service:lab-monitor-migration',100)
+ON DUPLICATE KEY UPDATE MTT_CH_KEY=MTT_CH_KEY;
 COMMIT;

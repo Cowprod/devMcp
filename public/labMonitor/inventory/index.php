@@ -1,0 +1,150 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__).'/secure.php';
+
+use Cowprod\DevMcp\LabMonitor\Inventory;
+
+$sSection=is_string($_GET['section']??null) && isset(Inventory::TABLES[$_GET['section']])?$_GET['section']:'equipment';
+[$sTable,$sPrefix,$sTitle,$aFields]=Inventory::TABLES[$sSection];
+$oConn=Inventory::connection($aLabConfig,$sLabActor);
+$aRows=Inventory::rows($oConn,$sSection);
+$sKey=$aLabConfig['history_key'];
+function h(mixed $value): string { return htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'); }
+
+try {
+    $nId=Inventory::id($_GET['edit']??null,$sSection,$sKey);
+    $aItem=$nId===null?[]:($aRows[$nId]??throw new InvalidArgumentException('Fiche indisponible.'));
+} catch (InvalidArgumentException) {
+    http_response_code(404);
+    $nId=null;
+    $aItem=[];
+}
+$bEdit=http_response_code()!==404 && array_key_exists('edit',$_GET);
+$sBase='/lab-monitor/inventory?section='.urlencode($sSection);
+$aEquipment=Inventory::rows($oConn,'equipment');
+$aSites=Inventory::rows($oConn,'site');
+$aZones=Inventory::rows($oConn,'zone');
+$aTypes=Inventory::rows($oConn,'equipmentType');
+$aRelations=Inventory::rows($oConn,'relationType');
+require dirname(__DIR__).'/top.php';
+?>
+<main class="container py-4">
+    <h1 class="h2">Inventaire du Lab</h1>
+    <nav class="d-flex flex-wrap gap-2 my-3" aria-label="Rubriques de l’inventaire">
+        <?php foreach (Inventory::TABLES as $sName=>[,,$sLabel]): ?>
+            <?php if ($sName==='planItem') continue; ?>
+            <a class="btn btn-sm <?= $sName===$sSection?'btn-primary':'btn-secondary' ?>"
+               href="/lab-monitor/inventory?section=<?= h($sName) ?>"><?= h($sLabel) ?></a>
+        <?php endforeach; ?>
+    </nav>
+    <?php if (isset($_GET['saved'])): ?><div class="alert alert-success" role="status">Inventaire enregistré.</div><?php endif; ?>
+    <?php if ($bEdit): ?>
+        <section class="card mb-4">
+            <div class="card-body">
+                <h2 class="h5"><?= $nId===null?'Nouvelle fiche':h(Inventory::label($sSection,$aItem)) ?></h2>
+                <form id="inventoryForm" method="post" action="/lab-monitor/inventory/save">
+                    <input type="hidden" name="csrf" value="<?= h($sLabCsrf) ?>">
+                    <input type="hidden" name="section" value="<?= h($sSection) ?>">
+                    <input type="hidden" name="item" value="<?= h($nId===null?'':Inventory::token($nId,$sSection,$sKey)) ?>">
+                    <?php foreach ($aFields as $sField=>[$sLabel,$sMode]): ?>
+                        <?php $value=$aItem[$sPrefix.'_'.$sField]??($sField==='CH_NAME'?($aItem['EQU_CH_LABEL']??''):''); ?>
+                        <div class="input-group mb-2">
+                            <label class="input-group-text w-25 text-wrap text-start" for="<?= h($sField) ?>"><?= h($sLabel) ?></label>
+                            <?php if ($sMode==='port' || $sMode==='geometry'): ?>
+                                <input type="number" step="<?= $sMode==='port'?'1':'0.1' ?>" <?= $sMode==='port'?'min="1" max="65535"':'required' ?> class="form-control" id="<?= h($sField) ?>" name="<?= h($sField) ?>" value="<?= h($value) ?>">
+                            <?php elseif (isset(Inventory::TABLES[$sMode])): ?>
+                                <?php
+                                [$sTarget,$sMem]=Inventory::TABLES[$sMode];
+                                $sDisplay=$sMode==='equipment'?"COALESCE(EQU_CH_NAME,(SELECT MAC_CH_NAME FROM T_MACHINE WHERE MAC_CH_MERE=EQU_CH_MACHINE_ID),'Équipement')":$sMem.'_CH_NAME';
+                                if ($sMode==='zone')
+                                    $sDisplay="CONCAT((SELECT SIT_CH_NAME FROM T_SITE WHERE SIT_N_ID=ZON_N_SIT_ID),' / ',ZON_CH_NAME)";
+                                echo htmlSelectNameChange($sTarget,$sMem.'_N_ID',$sDisplay,$value,
+                                    $sMem.'_N_ORDER,'.$sMem.'_N_ID',$sMem.'_N_MID IS NULL AND '.$sMem.'_DT_SUPPRESSION IS NULL',
+                                    $oConn,$sField,'','',$sKey);
+                                ?>
+                            <?php elseif (isset(Inventory::CHOICES[$sMode])): ?>
+                                <select class="form-select" name="<?= h($sField) ?>" id="<?= h($sField) ?>">
+                                    <?php foreach (Inventory::CHOICES[$sMode] as $sValue=>$sChoice): ?>
+                                        <option value="<?= h($sValue) ?>"<?= $value===$sValue?' selected':'' ?>><?= h($sChoice) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            <?php elseif ($sMode==='long'): ?>
+                                <textarea class="form-control" id="<?= h($sField) ?>" name="<?= h($sField) ?>" maxlength="4000"><?= h($value) ?></textarea>
+                            <?php else: ?>
+                                <input type="text" class="form-control" name="<?= h($sField) ?>" id="<?= h($sField) ?>"
+                                       value="<?= h($value) ?>" maxlength="<?= $sMode==='url'?'2048':'255' ?>"<?= in_array($sMode,['required','url'],true)?' required':'' ?>>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                    <button type="submit" class="btn btn-success"><i class="fa-solid fa-floppy-disk me-2"></i>Enregistrer</button>
+                    <a class="btn btn-secondary" href="<?= h($sBase) ?>">Retour</a>
+                    <p id="inventoryStatus" class="small mt-2 mb-0" role="status"></p>
+                </form>
+                <?php if ($nId!==null && ($sSection!=='equipment' || ($aItem['EQU_CH_LOCALKEY']===null && $aItem['EQU_CH_MACHINE_ID']===null))): ?>
+                    <form method="post" action="/lab-monitor/inventory/save" class="mt-3">
+                        <input type="hidden" name="csrf" value="<?= h($sLabCsrf) ?>">
+                        <input type="hidden" name="section" value="<?= h($sSection) ?>">
+                        <input type="hidden" name="item" value="<?= h(Inventory::token($nId,$sSection,$sKey)) ?>">
+                        <button class="btn btn-danger" name="archive" value="1">Archiver</button>
+                    </form>
+                <?php endif; ?>
+            </div>
+        </section>
+        <?php if ($nId!==null):
+            $history=oRs("SELECT {$sPrefix}_DT_SUPPRESSION,{$sPrefix}_CH_SUPPRESSION".($sSection==='equipment'?',EQU_N_SIT_ID,EQU_N_ZON_ID,EQU_CH_DISPOSITION':'').
+                " FROM $sTable WHERE {$sPrefix}_N_MID=".prepNum2Update($nId)." ORDER BY {$sPrefix}_DT_SUPPRESSION DESC,{$sPrefix}_N_ID DESC LIMIT 30",'','',false,'',$oConn);
+            ?>
+            <details class="mb-4">
+                <summary>Historique des modifications (<?= count($history) ?>)</summary>
+                <ul class="mt-2">
+                    <?php foreach ($history as $previous): ?>
+                    <li><?= h($previous[$sPrefix.'_DT_SUPPRESSION']) ?> UTC · <?= h($previous[$sPrefix.'_CH_SUPPRESSION']) ?>
+                    <?php if ($sSection==='equipment'): ?>
+                        · <?= h($aSites[$previous['EQU_N_SIT_ID']]['SIT_CH_NAME']??'Sans site') ?>
+                        <?= h($aZones[$previous['EQU_N_ZON_ID']]['ZON_CH_NAME']??'') ?>
+                        · <?= h(Inventory::CHOICES['disposition'][$previous['EQU_CH_DISPOSITION']]??'') ?>
+                    <?php endif; ?>
+                    </li>
+                    <?php endforeach; ?>
+                </ul>
+            </details>
+        <?php endif; ?>
+    <?php elseif (http_response_code()===404): ?>
+        <div class="alert alert-warning">Fiche indisponible.</div>
+    <?php endif; ?>
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h5 mb-0"><?= h($sTitle) ?></h2>
+        <a class="btn btn-sm btn-success" href="<?= h($sBase) ?>&amp;edit="><i class="fa-solid fa-plus me-2"></i>Ajouter</a>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle">
+            <thead><tr><th>Action</th><th><?= $sSection==='relation'?'Relation':'Nom' ?></th>
+            <?php if ($sSection==='equipment'): ?><th>Localisation</th><th>Situation</th><?php endif; ?></tr></thead>
+            <tbody>
+                <?php foreach ($aRows as $nRow=>$aRow): ?>
+                    <tr>
+                        <td><a class="btn btn-sm btn-dark" title="Modifier" aria-label="Modifier"
+                            href="<?= h($sBase) ?>&amp;edit=<?= h(Inventory::token((int)$nRow,$sSection,$sKey)) ?>"><i class="fa-solid fa-pen"></i></a></td>
+                        <?php if ($sSection==='relation'): ?>
+                            <td><?= h($aEquipment[$aRow['REL_N_EQU_SOURCE_ID']]['EQU_CH_LABEL']??'—') ?>
+                            · <?= h($aRelations[$aRow['REL_N_RET_ID']]['RET_CH_NAME']??'—') ?>
+                            · <?= h($aEquipment[$aRow['REL_N_EQU_TARGET_ID']]['EQU_CH_LABEL']??'—') ?></td>
+                        <?php else: ?><td><?= h(Inventory::label($sSection,$aRow)) ?></td><?php endif; ?>
+                        <?php if ($sSection==='equipment'): ?>
+                            <td><?= h($aSites[$aRow['EQU_N_SIT_ID']]['SIT_CH_NAME']??'Sans site') ?>
+                            <?= h($aZones[$aRow['EQU_N_ZON_ID']]['ZON_CH_NAME']??'') ?></td>
+                            <td><?= h(Inventory::CHOICES['disposition'][$aRow['EQU_CH_DISPOSITION']]??'') ?></td>
+                        <?php endif; ?>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+</main>
+<?php if ($bEdit && $nId!==null): ?>
+<script src="/lab-monitor/assets/js/jquery-3.7.1.min.js" defer></script>
+<script src="/lab-monitor/assets/js/jquery.typing-0.2.0.min.js" defer></script>
+<script src="/lab-monitor/inventory/autosave.js" defer></script>
+<?php endif; ?>
+</body></html>
