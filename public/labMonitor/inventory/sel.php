@@ -21,11 +21,7 @@ if (!isset($aLabSelect)) {
     }
     [$table,$prefix,$title]=Inventory::TABLES[$section];
     $where=$prefix.'_N_MID IS NULL AND '.$prefix.'_DT_SUPPRESSION IS NULL';
-    $display=match ($section) {
-        'equipment'=>"COALESCE(EQU_CH_NAME,(SELECT MAC_CH_NAME FROM T_MACHINE WHERE MAC_CH_MERE=EQU_CH_MACHINE_ID),'Équipement')",
-        'zone'=>"CONCAT((SELECT SIT_CH_NAME FROM T_SITE WHERE SIT_N_ID=ZON_N_SIT_ID),' / ',ZON_CH_NAME)",
-        default=>$prefix.'_CH_NAME',
-    };
+    $display=$section==='equipment'?"COALESCE(EQU_CH_NAME,(SELECT MAC_CH_NAME FROM T_MACHINE WHERE MAC_CH_MERE=EQU_CH_MACHINE_ID),'Équipement')":$prefix.'_CH_NAME';
     $modal=($options['context']??null)==='modal';
     $scope=$modal?['context'=>'modal']:[];
     $defaults=[];
@@ -65,15 +61,47 @@ if (!isset($aLabSelect)) {
         $selected=is_string($decoded)&&ctype_digit($decoded)?(int)$decoded:null;
     }
     $h=static fn(string $value): string=>htmlspecialchars($value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    if ($section==='zone') {
+        $aZones=Inventory::rows($db,'zone');
+        $aSites=Inventory::rows($db,'site');
+        $nExcluded=null;
+        if (isset($options['parentOf'])) {
+            try {
+                $nExcluded=Inventory::id($options['parentOf'],'zone',$key);
+                $nSite=$aZones[$nExcluded]['ZON_N_SIT_ID']??throw new InvalidArgumentException('Zone indisponible.');
+            } catch (InvalidArgumentException) {
+                http_response_code(400);
+                return;
+            }
+            $aSites=array_intersect_key($aSites,[$nSite=>true]);
+            $scope['parentOf']=$options['parentOf'];
+        }
+        $aZoneTree=Inventory::zoneTree($aZones,$nExcluded);
+    }
     $refresh='/lab-monitor/inventory/sel.php?'.http_build_query(['section'=>$section,'name'=>$name]+$scope);
     $admin='/lab-monitor/inventory?'.http_build_query(['section'=>$section,'fragment'=>1]+$defaults);
-    $select=htmlSelectNameChange($table,$prefix.'_N_ID',$display,$selected,$prefix.'_N_ORDER,'.$prefix.'_N_ID',
-        $where,$db,$name,'','',$key);
-    if ($modal)
-        $select=str_replace('id="'.$name.'"','id="modal-'.$name.'"',$select);
+    $sId=($modal?'modal-':'').$name;
     ?>
     <span class="input-group flex-nowrap lab-reference">
-        <?= $select ?>
+        <?php if ($section==='zone'): ?>
+            <select class="form-select" name="<?= $h($name) ?>" id="<?= $h($sId) ?>">
+                <option value="null"><?= isset($scope['parentOf'])?'Aucune zone parente':'Aucune zone' ?></option>
+                <?php foreach ($aSites as $nSite=>$aSite): ?>
+                    <?php if (empty($aZoneTree[$nSite])) continue; ?>
+                    <optgroup label="<?= $h($aSite['SIT_CH_NAME']) ?>">
+                        <?php foreach ($aZoneTree[$nSite] as $nZone=>$aPath): ?>
+                            <option value="<?= $h(encrypt($nZone,$key)) ?>"<?= (string)$nZone===(string)$selected?' selected':'' ?>>
+                                <?= $h(implode(' › ',$aPath)) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </optgroup>
+                <?php endforeach; ?>
+            </select>
+        <?php else: ?>
+            <?php $select=htmlSelectNameChange($table,$prefix.'_N_ID',$display,$selected,$prefix.'_N_ORDER,'.$prefix.'_N_ID',
+                $where,$db,$name,'','',$key); ?>
+            <?= $modal?str_replace('id="'.$name.'"','id="'.$sId.'"',$select):$select ?>
+        <?php endif; ?>
         <button type="button" class="btn btn-light" data-lab-admin="<?= $h($admin) ?>"
                 data-lab-selector="<?= $h($refresh) ?>" data-lab-title="<?= $h($title) ?>"
                 title="<?= $h('Administrer : '.$title) ?>" aria-label="<?= $h('Administrer : '.$title) ?>">

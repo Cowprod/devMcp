@@ -65,6 +65,8 @@
                 }
                 for (const {control,version,value} of snapshots)
                     if (state(control).version===version && control.value===value) mark(control,'bg-success');
+                const zoneList=document.getElementById(form.dataset.zoneList);
+                if (form.isConnected && zoneList) updDiv(zoneList,form.dataset.zoneListUrl);
             } catch (error) {
                 for (const {control,version,value} of snapshots) {
                     if (state(control).version!==version || control.value!==value) continue;

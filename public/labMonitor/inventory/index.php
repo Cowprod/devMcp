@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 $bModal=($_GET['fragment']??null)==='1';
-$bLabFragment=$bModal;
+$bZoneList=($_GET['zoneList']??null)==='1';
+$bLabFragment=$bModal||$bZoneList;
 require dirname(__DIR__).'/secure.php';
 
 use Cowprod\DevMcp\LabMonitor\Inventory;
@@ -13,6 +14,15 @@ $oConn=Inventory::connection($aLabConfig,$sLabActor);
 $aRows=Inventory::rows($oConn,$sSection);
 $sKey=$aLabConfig['history_key'];
 function h(mixed $value): string { return htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'); }
+
+$sZoneListId=$bModal?'modalZoneList':'zoneList';
+$sZoneBase='/lab-monitor/inventory?section=zone'.($bModal?'&fragment=1':'');
+if ($bZoneList) {
+    $aSites=Inventory::rows($oConn,'site');
+    $aZoneTree=Inventory::zoneTree(Inventory::rows($oConn,'zone'));
+    require __DIR__.'/zoneList.php';
+    return;
+}
 
 try {
     $nId=Inventory::id($_GET['edit']??null,$sSection,$sKey);
@@ -45,7 +55,8 @@ if ($bModal) {
 }
 $aEquipment=Inventory::rows($oConn,'equipment');
 $aSites=Inventory::rows($oConn,'site');
-$aZones=Inventory::rows($oConn,'zone');
+$aZones=$sSection==='zone'?$aRows:Inventory::rows($oConn,'zone');
+$aZoneTree=Inventory::zoneTree($aZones);
 $aTypes=Inventory::rows($oConn,'equipmentType');
 $aRelations=Inventory::rows($oConn,'relationType');
 $nInterfaceEquipment=null;
@@ -72,6 +83,9 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
             <div class="card-body">
                 <h2 class="h5"><?= $nId===null?'Nouvelle fiche':h(Inventory::label($sSection,$aItem)) ?></h2>
                 <form id="<?= h($sFormId) ?>" method="post" action="/lab-monitor/inventory/save"
+                      <?php if ($bAutosave && $sSection==='zone'): ?>
+                          data-zone-list="<?= h($sZoneListId) ?>" data-zone-list-url="<?= h($sZoneBase.'&zoneList=1') ?>"
+                      <?php endif; ?>
                       <?= $bAutosave?'data-lab-autosave':($bModal?'data-lab-modal-form="'.h($sBase).'"':'') ?>>
                     <input type="hidden" name="csrf" value="<?= h($sLabCsrf) ?>">
                     <input type="hidden" name="section" value="<?= h($sSection) ?>">
@@ -89,14 +103,14 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
                             <?php elseif (in_array($sMode,Inventory::SELECTORS,true)): ?>
                                 <div class="input-group-text p-0 flex-grow-1">
                                     <?php $aLabSelect=['section'=>$sMode,'name'=>$sField,'current'=>$value,'context'=>$bModal?'modal':'page'];
+                                    if ($sSection==='zone' && $sMode==='zone' && $nId!==null)
+                                        $aLabSelect['parentOf']=Inventory::token($nId,'zone',$sKey);
                                     $oSelectDb=$oConn; require __DIR__.'/sel.php'; ?>
                                 </div>
                             <?php elseif (isset(Inventory::TABLES[$sMode])): ?>
                                 <?php
                                 [$sTarget,$sMem]=Inventory::TABLES[$sMode];
                                 $sDisplay=$sMode==='equipment'?"COALESCE(EQU_CH_NAME,(SELECT MAC_CH_NAME FROM T_MACHINE WHERE MAC_CH_MERE=EQU_CH_MACHINE_ID),'Équipement')":$sMem.'_CH_NAME';
-                                if ($sMode==='zone')
-                                    $sDisplay="CONCAT((SELECT SIT_CH_NAME FROM T_SITE WHERE SIT_N_ID=ZON_N_SIT_ID),' / ',ZON_CH_NAME)";
                                 echo str_replace('id="'.$sField.'"','id="'.$sFieldId.'"',
                                     htmlSelectNameChange($sTarget,$sMem.'_N_ID',$sDisplay,$value,
                                     $sMem.'_N_ORDER,'.$sMem.'_N_ID',$sMem.'_N_MID IS NULL AND '.$sMem.'_DT_SUPPRESSION IS NULL',
@@ -170,6 +184,9 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
         <h2 class="h5 mb-0"><?= h($sTitle) ?></h2>
         <a class="btn btn-sm btn-success" data-lab-modal-nav href="<?= h($sBase) ?>&amp;edit="><i class="fa-solid fa-plus me-2"></i>Ajouter</a>
     </div>
+    <?php if ($sSection==='zone'): ?>
+        <div id="<?= h($sZoneListId) ?>"><?php require __DIR__.'/zoneList.php'; ?></div>
+    <?php else: ?>
     <div class="table-responsive">
         <table class="table table-sm align-middle">
             <thead><tr><th>Action</th><th><?= $sSection==='relation'?'Relation':'Nom' ?></th>
@@ -193,7 +210,8 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
                         <?php endif; ?>
                         <?php if ($sSection==='equipment'): ?>
                             <td><?= h($aSites[$aRow['EQU_N_SIT_ID']]['SIT_CH_NAME']??'Sans site') ?>
-                            <?= h($aZones[$aRow['EQU_N_ZON_ID']]['ZON_CH_NAME']??'') ?></td>
+                            <?php $aPath=$aZoneTree[$aRow['EQU_N_SIT_ID']][$aRow['EQU_N_ZON_ID']]??[]; ?>
+                            <?= $aPath?' · '.h(implode(' › ',$aPath)):'' ?></td>
                             <td><?= h(Inventory::CHOICES['disposition'][$aRow['EQU_CH_DISPOSITION']]??'') ?></td>
                         <?php endif; ?>
                     </tr>
@@ -201,6 +219,7 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
             </tbody>
         </table>
     </div>
+    <?php endif; ?>
 <?php if (!$bModal): ?>
 </main>
 <?php require __DIR__.'/adminModal.php'; ?>

@@ -89,6 +89,35 @@ final class Inventory
         return array_column($rows,null,$prefix.'_N_ID');
     }
 
+    public static function zoneTree(array $aZones, ?int $nExcluded = null): array
+    {
+        $aChildren = [];
+        foreach ($aZones as $nId => $aZone) {
+            $nSite = (int)$aZone['ZON_N_SIT_ID'];
+            $nParent = (int)$aZone['ZON_N_ZON_ID'];
+            if ($nParent !== 0 && (int)($aZones[$nParent]['ZON_N_SIT_ID'] ?? 0) !== $nSite)
+                $nParent = 0;
+            $aChildren[$nSite][$nParent][] = $nId;
+        }
+
+        $aTree = [];
+        foreach ($aChildren as $nSite => $aBranches) {
+            $aSiteZones = [];
+            $walk = static function (int $nParent, array $aPath) use (&$walk, &$aSiteZones, $aBranches, $aZones, $nExcluded): void {
+                foreach ($aBranches[$nParent] ?? [] as $nId) {
+                    if ($nId === $nExcluded)
+                        continue;
+                    $aZonePath = [...$aPath, $aZones[$nId]['ZON_CH_NAME']];
+                    $aSiteZones[$nId] = $aZonePath;
+                    $walk($nId, $aZonePath);
+                }
+            };
+            $walk(0, []);
+            $aTree[$nSite] = $aSiteZones;
+        }
+        return $aTree;
+    }
+
     public static function token(int $id,string $section,string $key): string
     {
         return encrypt($section.':'.$id,$key);
