@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Cowprod\DevMcp\LabMonitor\Sampler;
+use Cowprod\DevMcp\LabMonitor\HardwareSampler;
 
 require_once __DIR__.'/agent-lab-sampler.php';
 
@@ -25,7 +26,11 @@ function labMonitorPoll(array $config,string $credential): void
         $old=json_decode((string)@file_get_contents($directory.'/pending.json'),true);
         $batch=array_values(array_filter(is_array($old)?$old:[],static fn($row)=>isset($row['at']) && strtotime($row['at'])>=time()-86390));
         $batch=array_slice([...$batch,$sample],-60);
-        $body=json_encode(['protocol_version'=>1,'samples'=>$batch],JSON_THROW_ON_ERROR);
+        $payload=['protocol_version'=>1,'samples'=>$batch];
+        $hardware=$now-(int)@file_get_contents($directory.'/hardware-at')>=300;
+        if ($hardware)
+            $payload['inventory']=HardwareSampler::read();
+        $body=json_encode($payload,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
         $file=$directory.'/pending.json';
         if (file_put_contents($file.'.next',json_encode($batch,JSON_THROW_ON_ERROR),LOCK_EX)===false || !rename($file.'.next',$file))
             throw new RuntimeException('Lab Monitor spool unavailable');
@@ -44,8 +49,11 @@ function labMonitorPoll(array $config,string $credential): void
         $status=curl_getinfo($handle,CURLINFO_RESPONSE_CODE);
         curl_close($handle);
         $reply=is_string($response)&&strlen($response)<1024?json_decode($response,true):null;
-        if ($status===200 && ($reply['ok']??false)===true && ($reply['accepted']??0)===count($batch))
+        if ($status===200 && ($reply['ok']??false)===true && ($reply['accepted']??0)===count($batch)) {
             unlink($file);
+            if ($hardware)
+                file_put_contents($directory.'/hardware-at',(string)$now,LOCK_EX);
+        }
     } finally {
         fclose($lock);
     }

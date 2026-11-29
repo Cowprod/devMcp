@@ -1,0 +1,6 @@
+-- Inventory snapshots owned by the collecting agent. No cross-database reference.
+CREATE TABLE IF NOT EXISTS T_HOSTOBSERVATION (
+ HOB_N_EQU_ID INT NOT NULL PRIMARY KEY,
+ HOB_DT_OBSERVATION DATETIME(6) NOT NULL,
+ HOB_CH_FACTS JSON NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

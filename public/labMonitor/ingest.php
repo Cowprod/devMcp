@@ -33,9 +33,10 @@ try {
     if (!is_string($body) || strlen($body)>32768)
         throw new InvalidArgumentException('Lot trop grand');
     $batch=json_decode($body,true,8,JSON_THROW_ON_ERROR);
-    if (!is_array($batch) || ($batch['protocol_version']??null)!==1 || !is_array($batch['samples']??null))
+    if (!is_array($batch) || ($batch['protocol_version']??null)!==1 || !is_array($batch['samples']??null)
+        || (isset($batch['inventory']) && !is_array($batch['inventory'])))
         throw new InvalidArgumentException('Protocole invalide');
-    echo json_encode(['protocol_version'=>1,'ok'=>true,'accepted'=>Store::ingest($config,$machine,$batch['samples'],strlen($body))],JSON_THROW_ON_ERROR);
+    echo json_encode(['protocol_version'=>1,'ok'=>true,'accepted'=>Store::ingest($config,$machine,$batch['samples'],strlen($body),$batch['inventory']??null)],JSON_THROW_ON_ERROR);
 } catch (InvalidArgumentException|JsonException $e) {
     http_response_code(400);
     echo '{"ok":false}';

@@ -23,6 +23,7 @@ try {
         $business->exec(file_get_contents($migrations.'001_inventory.sql'));
         $telemetry->exec(file_get_contents($migrations.'002_telemetry.sql'));
         $telemetry->exec(file_get_contents($migrations.'004_retention.sql'));
+        $telemetry->exec(file_get_contents($migrations.'005_host_observation.sql'));
         $business->exec(file_get_contents($migrations.'003_catalogues.sql'));
     } finally {
         $business->query("SELECT RELEASE_LOCK('devmcp.lab-monitor.ddl')");

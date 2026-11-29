@@ -22,12 +22,13 @@ final class Store
         return DatabaseConnection::connect($a['dsn'],$a['username'],$a['password']);
     }
 
-    public static function ingest(array $config,?string $machine,array $batch,?int $receivedBytes=null): int
+    public static function ingest(array $config,?string $machine,array $batch,?int $receivedBytes=null,?array $inventory=null): int
     {
         if (!array_is_list($batch) || $batch===[] || count($batch)>60
             || ($receivedBytes!==null && ($machine===null || $receivedBytes<1 || $receivedBytes>32768))
             || ($machine!==null && !preg_match('/^[a-f0-9]{32}$/D',$machine)))
             throw new InvalidArgumentException('Lot invalide');
+        $inventory=$inventory===null?null:HostInventory::normalize($inventory);
         $times = [];
         $values = [];
         foreach ($batch as $sample) {
@@ -114,6 +115,8 @@ final class Store
                         ON DUPLICATE KEY UPDATE MTC_N_VALUE=IF(VALUES(MTC_DT_SAMPLE)>MTC_DT_SAMPLE,VALUES(MTC_N_VALUE),MTC_N_VALUE),
                         MTC_DT_SAMPLE=GREATEST(MTC_DT_SAMPLE,VALUES(MTC_DT_SAMPLE))')->execute([$equipment,min(array_keys($values)),max(array_keys($values))]);
                 }
+                if ($inventory!==null)
+                    HostInventory::persist($db,(int)$equipment,$inventory);
                 $db->commit();
             } catch (Throwable $e) {
                 if ($db->inTransaction())
