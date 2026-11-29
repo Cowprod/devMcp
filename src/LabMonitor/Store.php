@@ -30,26 +30,7 @@ final class Store
             || ($machine!==null && !preg_match('/^[a-f0-9]{32}$/D',$machine)))
             throw new InvalidArgumentException('Lot invalide');
         $inventory=$inventory===null?null:HostInventory::normalize($inventory);
-        $times = [];
-        $values = [];
-        foreach ($batch as $sample) {
-            $at = $sample['at']??null;
-            $metrics = $sample['values']??null;
-            if (!is_string($at) || !preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/D',$at)
-                || ($time=strtotime($at))===false || gmdate('Y-m-d\TH:i:s\Z',$time)!==$at
-                || $time<time()-86400 || $time>time()+15 || !is_array($metrics)
-                || array_diff(array_keys($metrics),self::METRICS)!==[])
-                throw new InvalidArgumentException('Mesure invalide');
-            $date = gmdate('Y-m-d H:i:s',$time).'.000000';
-            $times[]=$date;
-            foreach ($metrics as $key=>$value) {
-                if ((!is_int($value)&&!is_float($value)) || !is_finite((float)$value) || $value<0
-                    || $value>1e18 || (in_array($key,['cpu_percent','gpu_percent'],true) && $value>100)
-                    || ($key==='temp_celsius' && $value>150))
-                    throw new InvalidArgumentException('Valeur de mesure invalide');
-                $values[$date][$key]=$value;
-            }
-        }
+        [$times,$values]=self::normalizeBatch($batch,self::METRICS);
 
         $actor = CowprodPhpSocle::chargerPourCatalogue($config['socle'],$machine===null?'service:lab-monitor':'agent:'.$machine);
         $business=self::connect($config,'business_write');
@@ -96,7 +77,45 @@ final class Store
         return count($batch);
     }
 
-    public static function recordTelemetry(array $config,int $equipment,array $times,array $values,array $ids,?array $inventory=null): void
+    public static function normalizeBatch(array $batch,array $allowed): array
+    {
+        if (!array_is_list($batch) || $batch===[] || count($batch)>60)
+            throw new InvalidArgumentException('Lot invalide');
+        $times = [];
+        $values = [];
+        foreach ($batch as $sample) {
+            if (!is_array($sample))
+                throw new InvalidArgumentException('Mesure invalide');
+            $at = $sample['at']??null;
+            $metrics = $sample['values']??null;
+            if (!is_string($at) || !preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/D',$at)
+                || ($time=strtotime($at))===false || gmdate('Y-m-d\TH:i:s\Z',$time)!==$at
+                || $time<time()-86400 || $time>time()+15 || !is_array($metrics)
+                || array_diff(array_keys($metrics),$allowed)!==[])
+                throw new InvalidArgumentException('Mesure invalide');
+            $date = gmdate('Y-m-d H:i:s',$time).'.000000';
+            $times[]=$date;
+            foreach ($metrics as $key=>$value) {
+                [$min,$max]=match($key) {
+                    'cpu_percent','gpu_percent','battery_percent'=>[0,100],
+                    'temp_celsius'=>[0,150],
+                    'battery_temperature_celsius'=>[-50,100],
+                    'wifi_rssi_dbm'=>[-127,0],
+                    'wifi_link_mbps'=>[0,100000],
+                    'charging','screen_on'=>[0,1],
+                    default=>[0,1e18],
+                };
+                if ((!is_int($value)&&!is_float($value)) || !is_finite((float)$value) || $value<$min || $value>$max
+                    || (in_array($key,['charging','screen_on'],true) && !in_array($value,[0,1],true)))
+                    throw new InvalidArgumentException('Valeur de mesure invalide');
+                $values[$date][$key]=$value;
+            }
+        }
+
+        return [$times,$values];
+    }
+
+    public static function recordTelemetry(array $config,int $equipment,array $times,array $values,array $ids,?array $inventory=null,?string $inventoryAt=null): void
     {
         $db=self::connect($config,'telemetry_write');
         $db->beginTransaction();
@@ -129,7 +148,7 @@ final class Store
                     MTC_DT_SAMPLE=GREATEST(MTC_DT_SAMPLE,VALUES(MTC_DT_SAMPLE))')->execute([$equipment,min(array_keys($values)),max(array_keys($values))]);
             }
             if ($inventory!==null)
-                HostInventory::persist($db,(int)$equipment,$inventory);
+                HostInventory::persist($db,$equipment,$inventory,$inventoryAt);
             $db->commit();
         } catch (Throwable $e) {
             if ($db->inTransaction())

@@ -33,6 +33,12 @@ INSERT INTO T_METRICTYPE (MTT_CH_KEY,MTT_CH_NAME,MTT_CH_UNIT,MTT_DT_CREATION,MTT
 VALUES ('network_rx_bytes_second','Débit entrant mesuré','o/s',UTC_TIMESTAMP(6),'service:lab-monitor-migration',90),
        ('network_tx_bytes_second','Débit sortant mesuré','o/s',UTC_TIMESTAMP(6),'service:lab-monitor-migration',100),
        ('gpu_percent','Activité GPU','%',UTC_TIMESTAMP(6),'service:lab-monitor-migration',110),
-       ('temp_celsius','Température maximale relevée','°C',UTC_TIMESTAMP(6),'service:lab-monitor-migration',120)
+       ('temp_celsius','Température maximale relevée','°C',UTC_TIMESTAMP(6),'service:lab-monitor-migration',120),
+       ('battery_percent','Batterie','%',UTC_TIMESTAMP(6),'service:lab-monitor-migration',130),
+       ('battery_temperature_celsius','Température de la batterie','°C',UTC_TIMESTAMP(6),'service:lab-monitor-migration',140),
+       ('charging','Charge effective','bool',UTC_TIMESTAMP(6),'service:lab-monitor-migration',150),
+       ('screen_on','Écran interactif','bool',UTC_TIMESTAMP(6),'service:lab-monitor-migration',160),
+       ('wifi_rssi_dbm','Signal Wi-Fi','dBm',UTC_TIMESTAMP(6),'service:lab-monitor-migration',170),
+       ('wifi_link_mbps','Vitesse de liaison Wi-Fi','Mbit/s',UTC_TIMESTAMP(6),'service:lab-monitor-migration',180)
 ON DUPLICATE KEY UPDATE MTT_CH_KEY=MTT_CH_KEY;
 COMMIT;

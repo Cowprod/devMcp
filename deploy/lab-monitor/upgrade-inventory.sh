@@ -14,6 +14,9 @@ printf '%s\n' "$current" > "$backup/previous-release"
 cp -p "$nginx_include" "$backup/nginx.conf"
 mariadb-dump --single-transaction --quick devmcp_distributed T_SITE T_ZONE T_EQUIPMENT T_EQUIPMENTTYPE T_RELATION T_RELATIONTYPE T_INTERFACE T_PLAN T_PLANITEM T_METRICTYPE T_ALERTRULE | gzip -c > "$backup/inventory.sql.gz"
 gzip -t "$backup/inventory.sql.gz"
+if mariadb -NB -e "SHOW TABLES LIKE 'T_BRAND'" devmcp_distributed | grep -qx T_BRAND; then
+    mariadb-dump --single-transaction --quick devmcp_distributed T_BRAND | gzip -c > "$backup/brands.sql.gz"
+fi
 
 stage=$(mktemp -d "$pilot/release.XXXXXXXX")
 chmod 0755 "$stage"
@@ -27,6 +30,8 @@ mariadb devmcp_telemetry < "$stage/database/lab-monitor/007_proxmox_observation.
 mariadb devmcp_distributed < "$stage/database/lab-monitor/003_catalogues.sql"
 mariadb devmcp_distributed < "$stage/database/lab-monitor/008_alert_catalogue.sql"
 mariadb devmcp_distributed < "$stage/database/lab-monitor/009_interface_counters.sql"
+mariadb devmcp_distributed < "$stage/database/lab-monitor/010_brands.sql"
+php "$stage/bin/migrate-lab-brands"
 if test -n "$import"; then php "$stage/bin/import-lab-inventory" "$import"; fi
 runuser -u www-data -- php -r '
 require $argv[1]."/vendor/autoload.php";

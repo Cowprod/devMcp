@@ -193,7 +193,20 @@
             field('Adresses relevées',probe.ips);
             field('Vérifié',time(probe.at));
         }
-        if (item.adb) {
+        if (item.deviceReporting) {
+            const battery=value(item,'battery_percent'), batteryTemp=value(item,'battery_temperature_celsius');
+            const signal=value(item,'wifi_rssi_dbm'), charging=value(item,'charging'), link=value(item,'wifi_link_mbps');
+            const reported=facts.mobile??{};
+            field('Modèle relevé',[reported.manufacturer,reported.model].filter(Boolean).join(' · '));
+            field('Application de télémétrie',reported.app_version);
+            field('Niveau API Android',reported.android_api);
+            field('Batterie',battery==null?null:number.format(battery)+' %');
+            field('Température batterie',batteryTemp==null?null:number.format(batteryTemp)+' °C');
+            field('Charge',charging==null?null:charging?'En cours':'Inactive');
+            field('Réseau',reported.network_transport);
+            field('Signal Wi-Fi',signal==null?null:number.format(signal)+' dBm');
+            field('Liaison Wi-Fi',link==null?null:number.format(link)+' Mbit/s');
+        } else if (item.adb) {
             field('Dernier relevé ADB',time(item.adb.at));
             field('Système',item.adb.os?'Android '+item.adb.os:null);
             field('Batterie',item.adb.battery==null?null:item.adb.battery+' %');
@@ -209,7 +222,7 @@
             field('CPU',[facts.cpu,cpu==null?null:number.format(cpu)+' %'].filter(Boolean).join(' · '));
             field('Mémoire',total==null?null:ram==null?gib(total)+' au total':gib(ram)+' sur '+gib(total));
             const disk=value(item,'disk_total');
-            field('Disque racine',disk==null?null:gib(value(item,'disk_free'))+' libres sur '+gib(disk));
+            field(item.deviceReporting?'Stockage interne':'Disque racine',disk==null?null:gib(value(item,'disk_free'))+' libres sur '+gib(disk));
             field('GPU',(facts.gpus??[]).map(gpu=>gpu.name + (gpu.usage==null?'':' · '+number.format(gpu.usage)+' %')
                 + (gpu.vram_total==null?'':' · VRAM '+gib(gpu.vram_used)+' / '+gib(gpu.vram_total))));
             const activity=gpuUsage(item);
@@ -266,6 +279,7 @@
             const readings=[
                 ['CPU','microchip',recent(item,'cpu_percent'),'%','cpu'],
                 ['RAM','memory',percent(recent(item,'memory_used'),recent(item,'memory_total')),'%','ram'],
+                ['Batterie','battery-half',recent(item,'battery_percent'),'%','teal'],
                 ['GPU','display',gpuUsage(item),'%','purple'],
                 ['Température','temperature-half',temperature(item),'°C','disk'],
             ];

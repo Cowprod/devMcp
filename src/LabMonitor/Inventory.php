@@ -10,7 +10,7 @@ use RuntimeException;
 
 final class Inventory
 {
-    public const SELECTORS=['plan','equipment','site','zone','equipmentType','relationType','linkType','service'];
+    public const SELECTORS=['plan','equipment','site','zone','equipmentType','relationType','linkType','service','brand'];
 
     public const TABLES = [
         'site' => ['T_SITE', 'SIT', 'Sites', [
@@ -19,10 +19,13 @@ final class Inventory
         'zone' => ['T_ZONE', 'ZON', 'Zones', [
             'CH_NAME'=>['Nom','required'], 'N_SIT_ID'=>['Site','site',true], 'N_ZON_ID'=>['Zone parente','zone'],
         ]],
+        'brand' => ['T_BRAND','BRD','Marques', [
+            'CH_NAME'=>['Nom','required'],
+        ]],
         'equipment' => ['T_EQUIPMENT', 'EQU', 'Équipements', [
             'CH_NAME'=>['Nom','required'], 'N_EQT_ID'=>['Type','equipmentType'], 'N_SIT_ID'=>['Site','site'],
             'N_ZON_ID'=>['Zone ou sous-zone','zone'], 'CH_DISPOSITION'=>['Situation','disposition'],
-            'CH_BRAND'=>['Marque','text'], 'CH_MODEL'=>['Modèle','text'], 'CH_SERIAL'=>['Numéro de série','text'],
+            'N_BRD_ID'=>['Marque','brand'], 'CH_MODEL'=>['Modèle','text'], 'CH_SERIAL'=>['Numéro de série','text'],
             'CH_OWNER'=>['Propriétaire','text'], 'CH_USER'=>['Utilisateur','text'], 'CH_DESCRIPTION'=>['Description','long'],
         ]],
         'interface' => ['T_INTERFACE', 'INT', 'Interfaces réseau', [
@@ -129,7 +132,13 @@ final class Inventory
         }
     }
 
-    public static function save(PDO $db,string $section,?int $id,array $values): int
+    public static function brandId(PDO $db, string $name): int
+    {
+        $id=getField('BRD_N_ID','T_BRAND','WHERE BRD_CH_CURRENTNAME='.prepString2Update(trim($name)).' COLLATE utf8mb4_unicode_ci',$db);
+        return $id?(int)$id:self::save($db,'brand',null,['CH_NAME'=>$name]);
+    }
+
+    public static function save(PDO $db,string $section,?int $id,array $values,bool $brandMigration=false): int
     {
         [$table,$prefix,,$fields]=self::TABLES[$section];
         $old=$id===null ? [] : (self::rows($db,$section)[$id]??throw new InvalidArgumentException('Fiche indisponible.'));
@@ -182,12 +191,21 @@ final class Inventory
         }
 
         self::checkRelations($db,$section,$id,$old,$data);
+        if ($section==='brand') {
+            $duplicate=getField('BRD_N_ID','T_BRAND','WHERE BRD_CH_CURRENTNAME='.prepString2Update($data['CH_NAME']).' COLLATE utf8mb4_unicode_ci'
+                .' AND BRD_N_ID<>'.prepNum2Update($id??0),$db);
+            if ($duplicate)
+                throw new InvalidArgumentException('Cette marque existe déjà.');
+        }
+        // Clear the old free text once a brand is explicitly selected, including a clear.
+        if ($section==='equipment' && array_key_exists('N_BRD_ID',$values) && !$brandMigration)
+            $data['CH_BRAND']=null;
         $changes=[];
         foreach ($data as $field=>$value) {
             $column=$prefix.'_'.$field;
             $previous=$old[$column]??null;
             if ($previous!==null && str_starts_with($field,'N_'))
-                $previous=$fields[$field][1]==='geometry'?(float)$previous:(int)$previous;
+                $previous=($fields[$field][1]??null)==='geometry'?(float)$previous:(int)$previous;
             if ($old===[] || $value!==$previous)
                 $changes[$column]=$value===null || str_starts_with($field,'N_') ? prepNum2Update($value) : prepString2Update($value);
         }

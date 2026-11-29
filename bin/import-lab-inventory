@@ -39,7 +39,7 @@ $counts=Inventory::transaction($db,$actor,function () use ($input,$db): array {
         $id=isset($item['existing'])?(int)$existing[$item['existing']]:null;
         $equipment[$key]=Inventory::save($db,'equipment',$id,[
             'CH_NAME'=>$item['name'],'N_EQT_ID'=>(int)$types[$type],'N_SIT_ID'=>$site===null?null:$sites[$site],
-            'CH_BRAND'=>$item['brand']??null,'CH_MODEL'=>$item['model']??null,'CH_SERIAL'=>$item['serial']??null,
+            'N_BRD_ID'=>isset($item['brand'])?Inventory::brandId($db,$item['brand']):null,'CH_MODEL'=>$item['model']??null,'CH_SERIAL'=>$item['serial']??null,
             'CH_OWNER'=>$item['owner']??null,'CH_DESCRIPTION'=>$item['description']??null,
             'CH_DISPOSITION'=>$item['disposition']??'in_service',
         ]);

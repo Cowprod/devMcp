@@ -20,10 +20,12 @@ final class Dashboard
             if (isset($codes[$row['MTC_N_MTT_ID']]))
                 $current[$row['MTC_N_EQU_ID']][$codes[$row['MTC_N_MTT_ID']]]=['value'=>(float)$row['MTC_N_VALUE'],'at'=>$row['MTC_DT_SAMPLE']];
         }
+        $mobileIds=array_fill_keys(array_column(DeviceTelemetry::bindings(),'equipment'),true);
         $cards=[];
         foreach ($list as $item) {
             $id=$item['EQU_N_ID'];
-            $expected=$item['EQU_CH_MACHINE_ID']!==null || $item['EQU_CH_LOCALKEY']!==null;
+            $mobile=isset($mobileIds[$id??0]);
+            $expected=$mobile || $item['EQU_CH_MACHINE_ID']!==null || $item['EQU_CH_LOCALKEY']!==null;
             $sample=$id===null?null:($seen[$id]??null);
             $ping=$item['MAC_DT_LAST_SEEN_AT'];
             $last=max($sample??'',$ping??'')?:null;
@@ -32,12 +34,13 @@ final class Dashboard
                 (bool)$item['EQU_BL_MAINTENANCE']=>'En maintenance',
                 !$expected=>'Non supervisé',
                 $last===null=>'Inconnu',
-                strtotime($last.' UTC')<time()-(int)$config['offline_seconds']=>'Hors ligne',
+                $mobile && strtotime($last.' UTC')<time()-180=>'Inconnu',
+                !$mobile && strtotime($last.' UTC')<time()-(int)$config['offline_seconds']=>'Hors ligne',
                 default=>'En ligne',
             };
             $cards[]=['name'=>$item['EQU_CH_LABEL']??'Équipement sans nom','state'=>$state,
                 'sample'=>$sample,'ping'=>$ping,'metrics'=>$id===null?[]:($current[$id]??[])]
-                + ($internal?['equipment_id'=>$id,'machine_id'=>$item['EQU_CH_MACHINE_ID']]:[]);
+                + ($internal?['equipment_id'=>$id,'machine_id'=>$item['EQU_CH_MACHINE_ID'],'device_reporting'=>$mobile]:[]);
         }
         return $cards;
     }

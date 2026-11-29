@@ -1,0 +1,27 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__).'/vendor/autoload.php';
+
+use Cowprod\DevMcp\LabMonitor\Inventory;
+
+if (PHP_SAPI!=='cli')
+    exit(2);
+
+$config=require '/etc/devmcp-admin/lab-monitor.php';
+$actor='service:lab-monitor-brand-migration';
+$db=Inventory::connection($config,$actor,true);
+$count=Inventory::transaction($db,$actor,function() use($db): int {
+    $count=0;
+    foreach (Inventory::rows($db,'equipment') as $id=>$row) {
+        $label=trim($row['EQU_CH_BRAND']??'');
+        if ($label==='' || $row['EQU_N_BRD_ID']!==null)
+            continue;
+        $brand=Inventory::brandId($db,$label);
+        Inventory::save($db,'equipment',$id,['N_BRD_ID'=>$brand],true);
+        ++$count;
+    }
+    return $count;
+});
+printf("%d marques rattachées.\n",$count);

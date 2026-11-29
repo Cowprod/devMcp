@@ -55,14 +55,16 @@ final class HostInventory
         return $facts;
     }
 
-    public static function persist(PDO $db,int $id,array $facts): void
+    public static function persist(PDO $db,int $id,array $facts,?string $observedAt=null): void
     {
-        $previous=$db->prepare('SELECT HOB_CH_FACTS FROM T_HOSTOBSERVATION WHERE HOB_N_EQU_ID=? FOR UPDATE');
+        $previous=$db->prepare('SELECT HOB_CH_FACTS,HOB_DT_OBSERVATION FROM T_HOSTOBSERVATION WHERE HOB_N_EQU_ID=? FOR UPDATE');
         $previous->execute([$id]);
-        $stored=$previous->fetchColumn();
+        $stored=$previous->fetch(PDO::FETCH_ASSOC);
         $previous->closeCursor();
-        if (is_string($stored)) {
-            $old=json_decode($stored,true,flags:JSON_THROW_ON_ERROR);
+        if ($stored && $observedAt!==null && strcmp($observedAt,$stored['HOB_DT_OBSERVATION'])<=0)
+            return;
+        if ($stored) {
+            $old=json_decode($stored['HOB_CH_FACTS'],true,flags:JSON_THROW_ON_ERROR);
             $addresses=static fn(array $data): array=>array_values(array_unique(array_map(
                 static fn(array $a): string=>$a['interface'].' · '.$a['address'].'/'.$a['prefix'],
                 array_filter($data['addresses']??[],static fn(array $a): bool => !str_starts_with($a['address'],'fe80:') &&
@@ -84,9 +86,9 @@ final class HostInventory
             }
         }
         $db->prepare('INSERT INTO T_HOSTOBSERVATION (HOB_N_EQU_ID,HOB_DT_OBSERVATION,HOB_CH_FACTS)
-            VALUES (?,UTC_TIMESTAMP(6),?) ON DUPLICATE KEY UPDATE
+            VALUES (?,COALESCE(?,UTC_TIMESTAMP(6)),?) ON DUPLICATE KEY UPDATE
             HOB_DT_OBSERVATION=VALUES(HOB_DT_OBSERVATION),HOB_CH_FACTS=VALUES(HOB_CH_FACTS)')
-            ->execute([$id,json_encode($facts,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE)]);
+            ->execute([$id,$observedAt,json_encode($facts,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE)]);
     }
 
     private static function rows(array $input,string $key,int $max): array

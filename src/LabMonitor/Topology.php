@@ -134,11 +134,11 @@ final class Topology
                 'siteLabel'=>$sites[$site]['SIT_CH_NAME']??'Sans site déclaré','zoneLabel'=>$zones[$zone]['ZON_CH_NAME']??null,
                 'services'=>$servicesByEquipment[$id]??[],'links'=>$linksByEquipment[$id]??[],
                 'owner'=>$record['EQU_CH_OWNER'],'user'=>$record['EQU_CH_USER'],'description'=>$record['EQU_CH_DESCRIPTION'],
-                'brand'=>$record['EQU_CH_BRAND'],'model'=>$record['EQU_CH_MODEL'],'disposition'=>$record['EQU_CH_DISPOSITION'],
+                'brand'=>$record['EQU_CH_BRAND_LABEL'],'model'=>$record['EQU_CH_MODEL'],'disposition'=>$record['EQU_CH_DISPOSITION'],
                 'dispositionLabel'=>Inventory::CHOICES['disposition'][$record['EQU_CH_DISPOSITION']]??null,
                 'edit'=>$tokens[$id][0],'history'=>$tokens[$id][1],'adb'=>$adb,'adbLive'=>$androidRecent && $adb!==null && $adb['state']==='device',
-                'state'=>$state,'networkProbe'=>$probe,
-                'machine'=>($isCentral || $record['EQU_CH_MACHINE_ID']!==null || ($host!==null && $probe===null) || $vm!==null)?[
+                'state'=>$state,'networkProbe'=>$probe,'deviceReporting'=>$item['device_reporting']??false,
+                'machine'=>(($item['device_reporting']??false) || $isCentral || $record['EQU_CH_MACHINE_ID']!==null || ($host!==null && $probe===null) || $vm!==null)?[
                     'state'=>$state,'sample'=>$last,'ping'=>$item['ping']??null,'agent_live'=>$agentFresh,
                     'metrics'=>$metrics,'proxmox'=>$vm===null?null:['at'=>$vm['at'],'fresh'=>$vm['fresh'],'state'=>$vm['state']],
                     'host'=>$probe===null?$host:null,

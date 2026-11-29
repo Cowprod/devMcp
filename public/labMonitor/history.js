@@ -13,6 +13,8 @@
         ['disk_free', 'Espace disque libre', 'Gio', '#ffbcdf', 1024 ** 3],
         ['gpu_percent', 'Utilisation GPU', '%', '#b39bff', 1],
         ['temp_celsius', 'Température mesurée', '°C', '#ffbd85', 1],
+        ['battery_percent', 'Batterie', '%', '#54ded1', 1],
+        ['battery_temperature_celsius', 'Température de la batterie', '°C', '#ffc5a0', 1],
     ];
     let pending;
     let snapshot;
@@ -44,7 +46,7 @@
         const plotWidth = Math.max(1, width - left - 10);
         const plotHeight = bottom - 12;
         const values = points.map(point => point[1]);
-        const min = unit === '%' ? 0 : Math.max(0, Math.min(...values) - 0.5);
+        const min = unit === '%' ? 0 : unit === '°C' ? Math.min(...values) - 0.5 : Math.max(0, Math.min(...values) - 0.5);
         const max = unit === '%' ? 100 : Math.max(min + 1, Math.max(...values) + 0.5);
         ctx.font = '11px system-ui, sans-serif';
         ctx.fillStyle = foreground;
