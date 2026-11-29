@@ -184,7 +184,12 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
     <?php endif; ?>
     <?php if ($aPosition!==null): ?>
         <section class="card mb-4" aria-labelledby="deviceLocationTitle"><div class="card-body">
-            <h2 id="deviceLocationTitle" class="h5">Dernière position GPS</h2>
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                <h2 id="deviceLocationTitle" class="h5 mb-0">Dernière position GPS</h2>
+                <a class="btn btn-sm btn-dark" href="/lab-monitor/location?equipment=<?= h(urlencode(Inventory::token($nId,'equipment',$sKey))) ?>">
+                    <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>Afficher sur la carte
+                </a>
+            </div>
             <dl class="row mb-0">
                 <dt class="col-sm-4">Latitude et longitude</dt>
                 <dd class="col-sm-8"><?= h($aPosition['DLO_N_LATITUDE']) ?>°, <?= h($aPosition['DLO_N_LONGITUDE']) ?>°</dd>

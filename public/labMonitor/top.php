@@ -6,6 +6,10 @@
     <title>Lab Monitor · devMCP</title>
     <link rel="stylesheet" href="/lab-monitor/assets/bootstrap/css/bootstrap.min.css">
     <link rel="stylesheet" href="/lab-monitor/assets/fontawesome/css/all.min.css">
+    <?php if (!empty($aMapPosition)): ?>
+        <link rel="stylesheet" href="/lab-monitor/leaflet/leaflet.css">
+        <link rel="stylesheet" href="/lab-monitor/location.css?v=<?= filemtime(__DIR__.'/location.css') ?>">
+    <?php endif; ?>
     <?php if (isset($initial)): ?><link rel="stylesheet" href="/lab-monitor/topology.css?v=<?= filemtime(__DIR__.'/topology.css') ?>"><?php endif; ?>
 </head>
 <body<?= isset($initial)?' class="lab-dashboard-page"':'' ?>>

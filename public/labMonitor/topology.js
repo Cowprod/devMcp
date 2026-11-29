@@ -217,6 +217,14 @@
         return block.childElementCount?block:null;
     }
 
+    function positionLink(item,classes) {
+        const link=anchor('','/lab-monitor/location?equipment='+encodeURIComponent(item.edit),classes);
+        link.title='Afficher la position GPS récente';
+        link.setAttribute('aria-label','Afficher la position GPS de '+item.label);
+        link.append(icon('location-dot'));
+        return link;
+    }
+
     function renderDetails() {
         const item=data.nodes.find(item=>item.id===selected);
         if (!item) {details.replaceChildren(element('p','mb-0','Sélectionne un équipement.'));return;}
@@ -311,6 +319,7 @@
         const name=element('div','');
         name.append(element('h2','lab-panel-title mb-0',item.label),element('div','small lab-muted',item.kind));
         title.append(icon(deviceIcon(item),'lab-equipment-icon'),name);
+        if (item.positionRecent) title.append(positionLink(item,'btn btn-sm btn-dark text-success ms-auto'));
         const technical=element('details','lab-details-expander');
         technical.open=showDetails;
         technical.addEventListener('toggle',()=>{if (technical.isConnected) showDetails=technical.open;});
@@ -370,6 +379,10 @@
         }
         button.addEventListener('click',()=>selectItem(item.id));
         wrapper.append(button);
+        if (item.positionRecent) {
+            wrapper.classList.add('lab-node-has-position');
+            wrapper.append(positionLink(item,'lab-node-position'));
+        }
         elements.set(item.id,button);
         const nested=children.get(item.id)??[];
         const usb=prefs.peripherals?item.machine?.host?.facts.devices??[]:[];

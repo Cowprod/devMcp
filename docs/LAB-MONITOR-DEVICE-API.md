@@ -202,7 +202,7 @@ Envoyer en HTTPS par `POST /v1/device/lab-monitor/location` avec les mêmes en-t
 
 TouchDeck renvoie `HTTP 200` avec `{"protocol_version":1,"ok":true}` pour un relevé GPS valide. Si l’app réessaie une position déjà connue ou plus ancienne, elle reçoit le même accusé de réception et la dernière position reste inchangée. L’API renvoie `401` si les identifiants sont invalides et `400` si le relevé est invalide.
 
-La dernière position est visible dans **Inventaire → Équipements → Modifier la fiche** après connexion administrateur. Les coordonnées ne transitent ni dans la télémétrie générale, ni dans son historique, ni dans la carte ou les flux SSE. La position a son propre horodatage. **Dernière télémétrie reçue** sur la carte indique la réception du dernier lot de mesures, avec ou sans GPS.
+La dernière position est visible dans **Inventaire → Équipements → Modifier la fiche** après connexion administrateur. La carte du Lab signale par un repère vert une position datant de moins de 15 minutes. Seul ce booléen transite dans la carte du Lab et son SSE. Le clic ouvre la carte GPS authentifiée, avec un fond OpenStreetMap et un marqueur calculé localement. Les coordonnées sont exclues de la télémétrie générale et de son historique. La position a son propre horodatage. **Dernière télémétrie reçue** sur la carte indique la réception du dernier lot de mesures, avec ou sans GPS.
 
 ## Validation attendue pour le pilote
 

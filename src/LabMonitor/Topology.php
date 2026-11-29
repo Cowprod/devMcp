@@ -27,6 +27,7 @@ final class Topology
         }
 
         $business=Inventory::connection($config,'service:lab-monitor-topology');
+        $recentPositions=DeviceLocation::recentEquipment($db);
         $sites=Inventory::rows($business,'site');
         $zones=Inventory::rows($business,'zone');
         $equipment=Inventory::rows($business,'equipment');
@@ -138,6 +139,7 @@ final class Topology
                 'dispositionLabel'=>Inventory::CHOICES['disposition'][$record['EQU_CH_DISPOSITION']]??null,
                 'edit'=>$tokens[$id][0],'history'=>$tokens[$id][1],'adb'=>$adb,'adbLive'=>$androidRecent && $adb!==null && $adb['state']==='device',
                 'state'=>$state,'networkProbe'=>$probe,'deviceReporting'=>$item['device_reporting']??false,
+                'positionRecent'=>isset($recentPositions[$id]) && ($item['device_reporting']??false),
                 'machine'=>(($item['device_reporting']??false) || $isCentral || $record['EQU_CH_MACHINE_ID']!==null || ($host!==null && $probe===null) || $vm!==null)?[
                     'state'=>$state,'sample'=>$last,'received'=>$item['received']??null,'ping'=>$item['ping']??null,'agent_live'=>$agentFresh,
                     'metrics'=>$metrics,'proxmox'=>$vm===null?null:['at'=>$vm['at'],'fresh'=>$vm['fresh'],'state'=>$vm['state']],

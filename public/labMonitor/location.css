@@ -1,0 +1,3 @@
+.lab-gps-map {
+    height: clamp(18rem, 55vh, 34rem);
+}

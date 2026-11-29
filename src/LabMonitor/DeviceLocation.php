@@ -4,9 +4,12 @@ declare(strict_types=1);
 namespace Cowprod\DevMcp\LabMonitor;
 
 use InvalidArgumentException;
+use PDO;
 
 final class DeviceLocation
 {
+    public const RECENT_SECONDS = 900;
+
     public static function ingest(array $aConfig, int $nId, array $aPayload): void
     {
         $aPosition = $aPayload['position'] ?? null;
@@ -44,6 +47,13 @@ final class DeviceLocation
     {
         $oConn = Store::connect($aConfig,'telemetry_read');
         return oRs('',__DIR__.'/deviceLocation.sql','EQU_N_ID='.prepNum2Update($nId),false,'',$oConn)[0] ?? null;
+    }
+
+    public static function recentEquipment(PDO $oConn): array
+    {
+        $sDate = gmdate('Y-m-d H:i:s', time()-self::RECENT_SECONDS);
+        $aRows = oRs('',__DIR__.'/deviceLocationRecent.sql','OBSERVED_AFTER='.urlencode(prepString2Update($sDate)),false,'',$oConn);
+        return array_fill_keys(array_column($aRows,'DLO_N_EQU_ID'),true);
     }
 
     private static function coordinate(mixed $nValue, float $nMin, float $nMax): float
