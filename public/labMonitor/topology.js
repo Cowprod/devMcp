@@ -163,6 +163,36 @@
     }
 
     function labelFor(id) { return data.nodes.find(item=>item.id===id)?.label; }
+    function deviceGauges(item) {
+        const block=element('div','lab-gauges lab-device-gauges');
+        const metrics=item.machine?.metrics??{};
+        const battery=metrics.battery_percent??(item.adb?.battery==null?null:{value:item.adb.battery,at:item.adb.at});
+        function pair(numerator,denominator,used=true) {
+            if (!numerator || !denominator || denominator.value<=0 || numerator.value<0 || numerator.value>denominator.value)
+                return null;
+            const value=100*numerator.value/denominator.value;
+            return {value:used?value:100-value,
+                at:date(numerator.at)<date(denominator.at)?numerator.at:denominator.at};
+        }
+        for (const [label,graphic,reading,tone] of [
+            ['Batterie','battery-half',battery,'teal'],
+            ['Stockage utilisé','hard-drive',pair(metrics.disk_free,metrics.disk_total,false),'disk'],
+            ['RAM utilisée','memory',pair(metrics.memory_used,metrics.memory_total),'ram'],
+        ]) {
+            if (!reading || !Number.isFinite(reading.value)) continue;
+            const at=date(reading.at);
+            const stale=!Number.isFinite(at) || date(data.refreshed)-at>=180000;
+            const card=gauge(label,graphic,reading.value,0,tone,'%',stale?'Dernier relevé':'Relevé récent');
+            if (Number.isFinite(at)) {
+                card.title='Mesuré le '+time(reading.at);
+                card.querySelector('[role=meter]').setAttribute('aria-description',card.title);
+            }
+            if (stale) card.classList.add('lab-device-reading-stale');
+            block.append(card);
+        }
+        return block.childElementCount?block:null;
+    }
+
     function renderDetails() {
         const item=data.nodes.find(item=>item.id===selected);
         if (!item) {details.replaceChildren(element('p','mb-0','Sélectionne un équipement.'));return;}
@@ -256,7 +286,8 @@
         technical.open=showDetails;
         technical.addEventListener('toggle',()=>{if (technical.isConnected) showDetails=technical.open;});
         technical.append(element('summary','small','Détails techniques'),fields,related);
-        details.replaceChildren(title,technical,links);
+        const meters=item.deviceReporting||item.adb?deviceGauges(item):null;
+        details.replaceChildren(title,...(meters?[meters]:[]),technical,links);
     }
 
     function card(item,children) {
@@ -528,7 +559,7 @@
         byId('mapHealth').replaceChildren(heading('État des équipements','chart-pie'),wrap);
     }
 
-    function gauge(label,graphic,reading,count,tone,unit) {
+    function gauge(label,graphic,reading,count,tone,unit,captionText=count?count+' mesurées':'—') {
         const block=element('div','lab-gauge tone-'+tone);
         const dial=element('div','lab-gauge-dial');
         const displayed=reading==null?'—':number.format(reading)+' '+unit;
@@ -544,7 +575,7 @@
         dial.append(element('strong','lab-ring-center',displayed));
         const caption=element('div','lab-gauge-label');
         caption.append(icon(graphic),document.createTextNode(label));
-        block.append(dial,caption,element('small','lab-muted',count?count+' mesurées':'—'));
+        block.append(dial,caption,element('small','lab-muted',captionText));
         return block;
     }
 
