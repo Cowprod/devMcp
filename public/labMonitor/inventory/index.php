@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+$bModal=($_GET['fragment']??null)==='1';
+$bLabFragment=$bModal;
 require dirname(__DIR__).'/secure.php';
 
 use Cowprod\DevMcp\LabMonitor\Inventory;
@@ -22,6 +24,22 @@ try {
 }
 $bEdit=http_response_code()!==404 && array_key_exists('edit',$_GET);
 $sBase='/lab-monitor/inventory?section='.urlencode($sSection);
+$aModalDefaults=[];
+if ($bModal) {
+    $sBase.='&fragment=1';
+    if ($sSection==='equipment') {
+        foreach (['site'=>'EQU_N_SIT_ID','zone'=>'EQU_N_ZON_ID'] as $section=>$column) {
+            if (!isset($_GET[$section])) continue;
+            try {
+                $number=Inventory::id($_GET[$section],$section,$sKey);
+                if ($number!==null && isset(Inventory::rows($oConn,$section)[$number])) {
+                    $aModalDefaults[$column]=$number;
+                    $sBase.='&'.$section.'='.urlencode($_GET[$section]);
+                }
+            } catch (InvalidArgumentException) {}
+        }
+    }
+}
 $aEquipment=Inventory::rows($oConn,'equipment');
 $aSites=Inventory::rows($oConn,'site');
 $aZones=Inventory::rows($oConn,'zone');
@@ -33,8 +51,9 @@ if ($bEdit && $sSection==='interface' && $nId===null && isset($_GET['equipment']
         $nInterfaceEquipment=Inventory::id($_GET['equipment'],'equipment',$sKey);
     } catch (InvalidArgumentException) {}
 }
-require dirname(__DIR__).'/top.php';
+if (!$bModal) require dirname(__DIR__).'/top.php';
 ?>
+<?php if (!$bModal): ?>
 <main class="container py-4">
     <h1 class="h2">Inventaire du Lab</h1>
     <nav class="d-flex flex-wrap gap-2 my-3" aria-label="Rubriques de l’inventaire">
@@ -44,60 +63,72 @@ require dirname(__DIR__).'/top.php';
                href="/lab-monitor/inventory?section=<?= h($sName) ?>"><?= h($sLabel) ?></a>
         <?php endforeach; ?>
     </nav>
+<?php endif; ?>
     <?php if (isset($_GET['saved'])): ?><div class="alert alert-success" role="status">Inventaire enregistré.</div><?php endif; ?>
     <?php if ($bEdit): ?>
         <section class="card mb-4">
             <div class="card-body">
                 <h2 class="h5"><?= $nId===null?'Nouvelle fiche':h(Inventory::label($sSection,$aItem)) ?></h2>
-                <form id="inventoryForm" method="post" action="/lab-monitor/inventory/save">
+                <form <?= $bModal?'data-lab-modal-form="'.h($sBase).'"':'id="inventoryForm"' ?> method="post" action="/lab-monitor/inventory/save">
                     <input type="hidden" name="csrf" value="<?= h($sLabCsrf) ?>">
                     <input type="hidden" name="section" value="<?= h($sSection) ?>">
                     <input type="hidden" name="item" value="<?= h($nId===null?'':Inventory::token($nId,$sSection,$sKey)) ?>">
                     <?php foreach ($aFields as $sField=>[$sLabel,$sMode]): ?>
                         <?php $value=$aItem[$sPrefix.'_'.$sField]??($sField==='CH_NAME'?($aItem['EQU_CH_LABEL']??''):'');
+                        if ($nId===null && isset($aModalDefaults[$sPrefix.'_'.$sField]))
+                            $value=$aModalDefaults[$sPrefix.'_'.$sField];
+                        $sFieldId=$bModal?'modal-'.$sField:$sField;
                         if ($sSection==='interface' && $sField==='N_EQU_ID' && $nInterfaceEquipment!==null) $value=$nInterfaceEquipment; ?>
                         <div class="input-group mb-2">
-                            <label class="input-group-text w-25 text-wrap text-start" for="<?= h($sField) ?>"><?= h($sLabel) ?></label>
+                            <label class="input-group-text w-25 text-wrap text-start" for="<?= h($sFieldId) ?>"><?= h($sLabel) ?></label>
                             <?php if ($sMode==='port' || $sMode==='geometry'): ?>
-                                <input type="number" step="<?= $sMode==='port'?'1':'0.1' ?>" <?= $sMode==='port'?'min="1" max="65535"':'required' ?> class="form-control" id="<?= h($sField) ?>" name="<?= h($sField) ?>" value="<?= h($value) ?>">
+                                <input type="number" step="<?= $sMode==='port'?'1':'0.1' ?>" <?= $sMode==='port'?'min="1" max="65535"':'required' ?> class="form-control" id="<?= h($sFieldId) ?>" name="<?= h($sField) ?>" value="<?= h($value) ?>">
+                            <?php elseif (in_array($sMode,Inventory::SELECTORS,true)): ?>
+                                <div class="input-group-text p-0 flex-grow-1">
+                                    <?php $aLabSelect=['section'=>$sMode,'name'=>$sField,'current'=>$value,'context'=>$bModal?'modal':'page'];
+                                    $oSelectDb=$oConn; require __DIR__.'/sel.php'; ?>
+                                </div>
                             <?php elseif (isset(Inventory::TABLES[$sMode])): ?>
                                 <?php
                                 [$sTarget,$sMem]=Inventory::TABLES[$sMode];
                                 $sDisplay=$sMode==='equipment'?"COALESCE(EQU_CH_NAME,(SELECT MAC_CH_NAME FROM T_MACHINE WHERE MAC_CH_MERE=EQU_CH_MACHINE_ID),'Équipement')":$sMem.'_CH_NAME';
                                 if ($sMode==='zone')
                                     $sDisplay="CONCAT((SELECT SIT_CH_NAME FROM T_SITE WHERE SIT_N_ID=ZON_N_SIT_ID),' / ',ZON_CH_NAME)";
-                                echo htmlSelectNameChange($sTarget,$sMem.'_N_ID',$sDisplay,$value,
+                                echo str_replace('id="'.$sField.'"','id="'.$sFieldId.'"',
+                                    htmlSelectNameChange($sTarget,$sMem.'_N_ID',$sDisplay,$value,
                                     $sMem.'_N_ORDER,'.$sMem.'_N_ID',$sMem.'_N_MID IS NULL AND '.$sMem.'_DT_SUPPRESSION IS NULL',
-                                    $oConn,$sField,'','',$sKey);
+                                    $oConn,$sField,'','',$sKey));
                                 ?>
                             <?php elseif (isset(Inventory::CHOICES[$sMode])): ?>
-                                <select class="form-select" name="<?= h($sField) ?>" id="<?= h($sField) ?>">
+                                <select class="form-select" name="<?= h($sField) ?>" id="<?= h($sFieldId) ?>">
                                     <?php foreach (Inventory::CHOICES[$sMode] as $sValue=>$sChoice): ?>
                                         <option value="<?= h($sValue) ?>"<?= $value===$sValue?' selected':'' ?>><?= h($sChoice) ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             <?php elseif ($sMode==='long'): ?>
-                                <textarea class="form-control" id="<?= h($sField) ?>" name="<?= h($sField) ?>" maxlength="4000"><?= h($value) ?></textarea>
+                                <textarea class="form-control" id="<?= h($sFieldId) ?>" name="<?= h($sField) ?>" maxlength="4000"><?= h($value) ?></textarea>
                             <?php else: ?>
-                                <input type="text" class="form-control" name="<?= h($sField) ?>" id="<?= h($sField) ?>"
+                                <input type="text" class="form-control" name="<?= h($sField) ?>" id="<?= h($sFieldId) ?>"
                                        value="<?= h($value) ?>" maxlength="<?= $sMode==='url'?'2048':'255' ?>"<?= in_array($sMode,['required','url'],true)?' required':'' ?>>
                             <?php endif; ?>
                         </div>
                     <?php endforeach; ?>
                     <?php if ($sSection==='interface'): ?><p class="small">Les champs préparent la collecte. La configuration SNMP et ses secrets restent sur le serveur.</p><?php endif; ?>
                     <button type="submit" class="btn btn-success"><i class="fa-solid fa-floppy-disk me-2"></i>Enregistrer</button>
-                    <a class="btn btn-secondary" href="<?= h($sBase) ?>">Retour</a>
-                    <p id="inventoryStatus" class="small mt-2 mb-0" role="status"></p>
+                    <a class="btn btn-secondary" data-lab-modal-nav href="<?= h($sBase) ?>">Retour</a>
+                    <p <?= $bModal?'':'id="inventoryStatus"' ?> class="small mt-2 mb-0" role="status"></p>
                 </form>
-                <?php if ($nId!==null && $sSection==='equipment'): ?>
+                <?php if (!$bModal && $nId!==null && $sSection==='equipment'): ?>
                     <p class="mt-2 mb-0"><a href="/lab-monitor/inventory?section=interface&amp;edit=&amp;equipment=<?= h(Inventory::token($nId,'equipment',$sKey)) ?>">Ajouter une interface réseau</a></p>
                 <?php endif; ?>
                 <?php if ($nId!==null && ($sSection!=='equipment' || ($aItem['EQU_CH_LOCALKEY']===null && $aItem['EQU_CH_MACHINE_ID']===null))): ?>
-                    <form method="post" action="/lab-monitor/inventory/save" class="mt-3">
+                    <form <?= $bModal?'data-lab-modal-form="'.h($sBase).'"':'' ?> method="post" action="/lab-monitor/inventory/save" class="mt-3">
                         <input type="hidden" name="csrf" value="<?= h($sLabCsrf) ?>">
                         <input type="hidden" name="section" value="<?= h($sSection) ?>">
                         <input type="hidden" name="item" value="<?= h(Inventory::token($nId,$sSection,$sKey)) ?>">
-                        <button class="btn btn-danger" name="archive" value="1">Archiver</button>
+                        <input type="hidden" name="archive" value="1">
+                        <button type="submit" class="btn btn-danger">Archiver</button>
+                        <?php if ($bModal): ?><p class="small" role="status"></p><?php endif; ?>
                     </form>
                 <?php endif; ?>
             </div>
@@ -126,7 +157,7 @@ require dirname(__DIR__).'/top.php';
     <?php endif; ?>
     <div class="d-flex justify-content-between align-items-center mb-2">
         <h2 class="h5 mb-0"><?= h($sTitle) ?></h2>
-        <a class="btn btn-sm btn-success" href="<?= h($sBase) ?>&amp;edit="><i class="fa-solid fa-plus me-2"></i>Ajouter</a>
+        <a class="btn btn-sm btn-success" data-lab-modal-nav href="<?= h($sBase) ?>&amp;edit="><i class="fa-solid fa-plus me-2"></i>Ajouter</a>
     </div>
     <div class="table-responsive">
         <table class="table table-sm align-middle">
@@ -136,7 +167,7 @@ require dirname(__DIR__).'/top.php';
             <tbody>
                 <?php foreach ($aRows as $nRow=>$aRow): ?>
                     <tr>
-                        <td><a class="btn btn-sm btn-dark" title="Modifier" aria-label="Modifier"
+                        <td><a class="btn btn-sm btn-dark" title="Modifier" aria-label="Modifier" data-lab-modal-nav
                             href="<?= h($sBase) ?>&amp;edit=<?= h(Inventory::token((int)$nRow,$sSection,$sKey)) ?>"><i class="fa-solid fa-pen"></i></a></td>
                         <?php if ($sSection==='relation'): ?>
                             <td><?= h($aEquipment[$aRow['REL_N_EQU_SOURCE_ID']]['EQU_CH_LABEL']??'—') ?>
@@ -159,10 +190,12 @@ require dirname(__DIR__).'/top.php';
             </tbody>
         </table>
     </div>
+<?php if (!$bModal): ?>
 </main>
+<?php require __DIR__.'/adminModal.php'; ?>
 <?php if ($bEdit && $nId!==null): ?>
-<script src="/lab-monitor/assets/js/jquery-3.7.1.min.js" defer></script>
 <script src="/lab-monitor/assets/js/jquery.typing-0.2.0.min.js" defer></script>
 <script src="/lab-monitor/inventory/autosave.js" defer></script>
 <?php endif; ?>
 </body></html>
+<?php endif; ?>

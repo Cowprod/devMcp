@@ -8,8 +8,16 @@ use Cowprod\DevMcp\LabMonitor\Inventory;
 $db=Inventory::connection($aLabConfig,$sLabActor);
 $key=$aLabConfig['history_key'];
 $plans=Inventory::rows($db,'plan');
+$oSelectDb=$db;
 try {
-    $id=Inventory::id($_GET['plan']??null,'plan',$key)??array_key_first($plans);
+    $id=Inventory::id($_GET['plan']??null,'plan',$key);
+    if (isset($_GET['selection'])) {
+        $value=is_string($_GET['selection']) && strlen($_GET['selection'])<512?decrypt($_GET['selection'],$key):false;
+        if (!is_string($value) || !ctype_digit($value))
+            throw new InvalidArgumentException('Plan indisponible.');
+        $id=(int)$value;
+    }
+    $id??=array_key_first($plans);
     $plan=$id===null?null:($plans[$id]??throw new InvalidArgumentException('Plan indisponible.'));
 } catch (InvalidArgumentException $error) {
     http_response_code(404);
@@ -23,12 +31,12 @@ $zone=$plan['PLN_N_ZON_ID']??null;
 $equipment=$plan===null?[]:array_filter(Inventory::rows($db,'equipment'),static fn(array $row): bool =>
     $site!==null?$row['EQU_N_SIT_ID']===$site:$row['EQU_N_ZON_ID']===$zone);
 $positions=[];
-$used=[];
+
 foreach (Inventory::rows($db,'planItem') as $positionId=>$row) {
     if ($row['PLI_N_PLN_ID']!==$id || !isset($equipment[$row['PLI_N_EQU_ID']]))
         continue;
     $asset=$row['PLI_N_EQU_ID'];
-    $used[$asset]=true;
+
     $positions[]=[
         'token'=>Inventory::token($positionId,'planItem',$key),'label'=>$equipment[$asset]['EQU_CH_LABEL'],
         'x'=>(float)$row['PLI_N_X'],'y'=>(float)$row['PLI_N_Y'],'width'=>(float)$row['PLI_N_WIDTH'],
@@ -43,25 +51,24 @@ require dirname(__DIR__).'/top.php';
         <h1 class="h2 mb-0">Plans physiques</h1>
         <a class="btn btn-success btn-sm" href="/lab-monitor/inventory?section=plan&amp;edit="><i class="fa-solid fa-plus me-2"></i>Créer un plan</a>
     </div>
+    <div class="input-group mb-3">
+        <label for="planPicker" class="input-group-text">Plan</label>
+        <div class="input-group-text p-0">
+            <?php $aLabSelect=['section'=>'plan','name'=>'planPicker','current'=>$id]; require dirname(__DIR__).'/inventory/sel.php'; ?>
+        </div>
+    </div>
     <?php if ($plans===[]): ?>
         <p>Crée un plan pour un site ou une zone, puis place les équipements sur la grille.</p>
     <?php else: ?>
-        <nav class="d-flex gap-2 flex-wrap mb-3" aria-label="Plans disponibles">
-        <?php foreach ($plans as $planId=>$item): ?>
-            <a class="btn btn-sm <?= $planId===$id?'btn-primary':'btn-secondary' ?>"
-               href="/lab-monitor/plans?plan=<?= h(Inventory::token($planId,'plan',$key)) ?>"><?= h($item['PLN_CH_NAME']) ?></a>
-        <?php endforeach; ?>
-        </nav>
         <?php if ($plan!==null): ?>
         <div class="card"><div class="card-body">
             <h2 class="h5"><?= h($plan['PLN_CH_NAME']) ?></h2>
             <form class="input-group mb-2" id="planPlace">
                 <label for="planEquipment" class="input-group-text">Équipement à placer</label>
-                <select class="form-select" id="planEquipment"><option value="">Choisir</option>
-                <?php foreach (array_diff_key($equipment,$used) as $assetId=>$row): ?>
-                    <option value="<?= h(encrypt($assetId,$key)) ?>"><?= h($row['EQU_CH_LABEL']) ?></option>
-                <?php endforeach; ?>
-                </select>
+                <div class="input-group-text p-0 flex-grow-1">
+                    <?php $aLabSelect=['section'=>'equipment','name'=>'planEquipment','plan'=>Inventory::token($id,'plan',$key)];
+                    require dirname(__DIR__).'/inventory/sel.php'; ?>
+                </div>
                 <button type="submit" class="btn btn-success">Placer sur la grille</button>
             </form>
             <p id="planStatus" class="small mb-2" role="status">Sélectionne un équipement, puis clique sur la grille.</p>
@@ -79,7 +86,9 @@ require dirname(__DIR__).'/top.php';
                 'plan'=>encrypt($id,$key),'csrf'=>$sLabCsrf,'positions'=>$positions,
             ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_THROW_ON_ERROR) ?></script>
         </div></div>
-        <script src="/lab-monitor/plan/editor.js" defer></script>
         <?php endif; ?>
     <?php endif; ?>
-</main></body></html>
+</main>
+<?php require dirname(__DIR__).'/inventory/adminModal.php'; ?>
+<script src="/lab-monitor/plan/editor.js?v=<?= filemtime(__DIR__.'/editor.js') ?>" defer></script>
+</body></html>

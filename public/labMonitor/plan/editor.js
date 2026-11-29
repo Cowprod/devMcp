@@ -1,8 +1,14 @@
 'use strict';
 
 (() => {
+    document.addEventListener('change',event=>{
+        if (event.target.id==='planPicker' && event.target.value!=='null')
+            location.assign('/lab-monitor/plans?selection='+encodeURIComponent(event.target.value));
+    });
     const canvas=document.getElementById('planCanvas'), form=document.getElementById('planGeometry');
-    const place=document.getElementById('planPlace'), equipment=document.getElementById('planEquipment');
+    if (!canvas) return;
+    const place=document.getElementById('planPlace');
+    const equipment=()=>document.getElementById('planEquipment').value;
     const status=document.getElementById('planStatus');
     const model=JSON.parse(document.getElementById('planInitial').textContent);
     const columns={x:'N_X',y:'N_Y',width:'N_WIDTH',height:'N_HEIGHT',rotation:'N_ROTATION'};
@@ -82,14 +88,14 @@
 
     place.addEventListener('submit',event=>{
         event.preventDefault();
-        if (!equipment.value || pending) return;
+        if (equipment()==='null' || pending) return;
         placing=true;
         canvas.classList.add('placing');
         status.textContent='Clique sur la grille pour choisir la position.';
         canvas.focus();
     });
     async function add(x,y) {
-        const placed=await save({x,y,width:16,height:11,rotation:0},{N_PLN_ID:model.plan,N_EQU_ID:equipment.value});
+        const placed=await save({x,y,width:16,height:11,rotation:0},{N_PLN_ID:model.plan,N_EQU_ID:equipment()});
         if (placed) location.reload();
     }
     canvas.addEventListener('click',event=>{

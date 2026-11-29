@@ -10,6 +10,8 @@ use RuntimeException;
 
 final class Inventory
 {
+    public const SELECTORS=['plan','equipment','site','zone','equipmentType','relationType','linkType','service'];
+
     public const TABLES = [
         'site' => ['T_SITE', 'SIT', 'Sites', [
             'CH_NAME'=>['Nom', 'required'], 'CH_ADDRESS'=>['Adresse','text'], 'CH_DESCRIPTION'=>['Description','long'],
