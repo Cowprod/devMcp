@@ -163,39 +163,55 @@
     }
 
     function labelFor(id) { return data.nodes.find(item=>item.id===id)?.label; }
+    function percentageReading(numerator,denominator) {
+        if (!numerator || !denominator || denominator.value<=0 || numerator.value<0 || numerator.value>denominator.value)
+            return null;
+        return {value:100*numerator.value/denominator.value,
+            at:date(numerator.at)<date(denominator.at)?numerator.at:denominator.at};
+    }
+
+    function storageReading(metrics) {
+        const free=percentageReading(metrics.disk_free,metrics.disk_total);
+        return free?{value:100-free.value,at:free.at}:null;
+    }
+
     function deviceReadings(item) {
         const metrics=item.machine?.metrics??{};
         const battery=metrics.battery_percent??(item.adb?.battery==null?null:{value:item.adb.battery,at:item.adb.at});
-        function pair(numerator,denominator,used=true) {
-            if (!numerator || !denominator || denominator.value<=0 || numerator.value<0 || numerator.value>denominator.value)
-                return null;
-            const value=100*numerator.value/denominator.value;
-            return {value:used?value:100-value,
-                at:date(numerator.at)<date(denominator.at)?numerator.at:denominator.at};
-        }
         return [
             ['Batterie','battery-half',battery,'teal'],
-            ['Stockage utilisé','hard-drive',pair(metrics.disk_free,metrics.disk_total,false),'disk'],
-            ['RAM utilisée','memory',pair(metrics.memory_used,metrics.memory_total),'ram'],
+            ['Stockage utilisé','hard-drive',storageReading(metrics),'disk'],
+            ['RAM utilisée','memory',percentageReading(metrics.memory_used,metrics.memory_total),'ram'],
         ].filter(([, , reading])=>Number.isFinite(reading?.value));
     }
 
-    function staleDeviceReading(at) {
+    function machineReadings(item) {
+        const metrics=item.machine?.metrics??{};
+        return [
+            ['CPU','microchip',metrics.cpu_percent,'cpu'],
+            ['RAM utilisée','memory',percentageReading(metrics.memory_used,metrics.memory_total),'ram'],
+            ['Stockage utilisé','hard-drive',storageReading(metrics),'disk'],
+            ['GPU','display',metrics.gpu_percent,'purple'],
+            ['Temp. max','temperature-half',metrics.temp_celsius,'red','°C'],
+        ].filter(([, , reading])=>Number.isFinite(reading?.value));
+    }
+
+    function staleReading(at) {
         const timestamp=date(at);
         return !Number.isFinite(timestamp) || date(data.refreshed)-timestamp>=180000;
     }
 
-    function deviceGauges(item) {
-        const block=element('div','lab-gauges lab-device-gauges');
-        for (const [label,graphic,reading,tone] of deviceReadings(item)) {
+    function equipmentGauges(readings) {
+        const block=element('div','lab-gauges lab-equipment-gauges');
+        for (const [label,graphic,reading,tone,unit='%'] of readings) {
             const at=date(reading.at);
-            const stale=staleDeviceReading(reading.at);
-            const card=gauge(label,graphic,reading.value,0,tone,'%',stale?'Dernier relevé':'Relevé récent');
+            const stale=staleReading(reading.at);
+            const card=gauge(label,graphic,reading.value,0,tone,unit,stale?'Dernier relevé':'Relevé récent');
             if (Number.isFinite(at)) {
                 card.title='Mesuré le '+time(reading.at);
                 card.querySelector('[role=meter]').setAttribute('aria-description',card.title);
             }
-            if (stale) card.classList.add('lab-device-reading-stale');
+            if (stale) card.classList.add('lab-equipment-reading-stale');
             block.append(card);
         }
         return block.childElementCount?block:null;
@@ -294,7 +310,8 @@
         technical.open=showDetails;
         technical.addEventListener('toggle',()=>{if (technical.isConnected) showDetails=technical.open;});
         technical.append(element('summary','small','Détails techniques'),fields,related);
-        const meters=item.deviceReporting||item.adb?deviceGauges(item):null;
+        const readings=item.deviceReporting||item.adb?deviceReadings(item):machineReadings(item);
+        const meters=equipmentGauges(readings);
         details.replaceChildren(title,...(meters?[meters]:[]),technical,links);
     }
 
@@ -327,7 +344,7 @@
             const descriptions=[];
             for (const [label,graphic,reading,unit,tone,at] of readings) {
                 if (reading==null) continue;
-                const stale=hasDeviceReadings && staleDeviceReading(at);
+                const stale=hasDeviceReadings && staleReading(at);
                 const chip=element('span','lab-chip tone-'+tone+(stale?' lab-chip-stale':''));
                 chip.title=label+' '+number.format(reading)+' '+unit
                     +(hasDeviceReadings&&Number.isFinite(date(at))?' · Relevé du '+time(at):'');

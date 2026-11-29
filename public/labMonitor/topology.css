@@ -229,9 +229,9 @@
 .lab-storage-row:hover { border-color:var(--cyan); }
 .lab-storage-row small { font-size:.7rem; }
 
-.lab-device-gauges { grid-template-columns:repeat(auto-fit,minmax(65px,1fr)); margin-block:.6rem; }
-.lab-device-gauges .lab-gauge-label { justify-content:center; }
-.lab-device-reading-stale .lab-gauge-dial { opacity:.75; }
+.lab-equipment-gauges { grid-template-columns:repeat(auto-fit,minmax(65px,1fr)); margin-block:.6rem; }
+.lab-equipment-gauges .lab-gauge-label { justify-content:center; }
+.lab-equipment-reading-stale .lab-gauge-dial { opacity:.75; }
 
 .lab-chip-stale { opacity:.82; }
 .lab-chip-stale .fa-clock { font-size:.56rem; }
