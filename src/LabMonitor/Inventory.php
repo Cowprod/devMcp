@@ -23,6 +23,11 @@ final class Inventory
             'CH_BRAND'=>['Marque','text'], 'CH_MODEL'=>['Modèle','text'], 'CH_SERIAL'=>['Numéro de série','text'],
             'CH_OWNER'=>['Propriétaire','text'], 'CH_USER'=>['Utilisateur','text'], 'CH_DESCRIPTION'=>['Description','long'],
         ]],
+        'interface' => ['T_INTERFACE', 'INT', 'Interfaces réseau', [
+            'N_EQU_ID'=>['Équipement','equipment',true], 'CH_NAME'=>['Interface du NAS ou de l’équipement','required'],
+            'CH_COUNTERSOURCE'=>['Source prévue du débit','counterSource'],
+            'N_EQU_SWITCH_ID'=>['Switch ou routeur','equipment'], 'CH_SWITCHPORT'=>['Port du switch','switchPort'],
+        ]],
         'service' => ['T_SERVICE', 'SER', 'Services', [
             'CH_NAME'=>['Nom','required'], 'N_EQU_ID'=>['Équipement','equipment',true], 'CH_PROTOCOL'=>['Protocole','short'],
             'N_PORT'=>['Port','port'],
@@ -55,6 +60,7 @@ final class Inventory
     ];
 
     public const CHOICES = [
+        'counterSource'=>['pending'=>'À renseigner', 'snmp'=>'SNMP en lecture seule', 'switch'=>'Compteurs du switch'],
         'disposition'=>['in_service'=>'En service', 'stock'=>'En stock', 'disconnected'=>'Déconnecté', 'planned'=>'Prévu', 'unknown'=>'Inconnu'],
         'kind'=>['declared'=>'Relation déclarée', 'hosting'=>'Hébergement VM', 'physical'=>'Connexion physique',
             'virtual'=>'Liaison virtuelle', 'planned'=>'Relation prévue'],
@@ -146,6 +152,10 @@ final class Inventory
                     || !in_array(strtolower(parse_url($value,PHP_URL_SCHEME)),['http','https'],true)
                     || parse_url($value,PHP_URL_USER)!==null)
                     throw new InvalidArgumentException('URL HTTP ou HTTPS sans identifiants requise.');
+            } elseif ($mode==='switchPort') {
+                if ($value==='') $value=null;
+                if ($value!==null && (!is_string($value) || !preg_match('~^[A-Za-z0-9 _.:/-]{1,64}$~D',$value)))
+                    throw new InvalidArgumentException('Nom de port invalide.');
             } elseif ($mode==='icon' || $mode==='short') {
                 if ($value==='') $value=null;
                 if ($value!==null && (!is_string($value) || !preg_match('/^[A-Za-z0-9 _.-]{1,32}$/D',$value)))
@@ -184,7 +194,7 @@ final class Inventory
         if ($id!==null) {
             historiseTable($table,$prefix,$id,$db);
         } else {
-            if (in_array($section,['zone','relation','plan','planItem','link','service'],true)) {
+            if (in_array($section,['zone','relation','plan','planItem','link','service','interface'],true)) {
                 // Required foreign keys prevent creating an empty row with getIdConPdo().
                 $db->exec('INSERT INTO '.$table.' ('.implode(',',array_keys($changes)).') VALUES ('.implode(',',$changes).')');
                 $id=(int)$db->lastInsertId();
@@ -221,6 +231,8 @@ final class Inventory
                 }
             }
         }
+        if ($section==='interface' && $data['N_EQU_ID']===$data['N_EQU_SWITCH_ID'])
+            throw new InvalidArgumentException('Choisis un autre équipement pour le switch.');
         if ($section==='link' && count(array_filter([$data['N_SIT_ID'],$data['N_EQU_ID'],$data['N_SER_ID']]))!==1)
             throw new InvalidArgumentException('Choisis un équipement, un site ou un service pour ce lien.');
         if ($section==='plan' && (($data['N_SIT_ID']===null)===($data['N_ZON_ID']===null)))

@@ -26,3 +26,5 @@ Le serveur local et Proxmox échantillonnent avec une cadence cible de dix secon
 Les agents fournissent l’activité GPU et les températures lorsque le pilote ou le système expose les compteurs. Proxmox peut relever la température hôte avec un compte SSH dédié, une empreinte épinglée et une clé limitée à la commande de lecture des sondes. Les VM gardent les relevés de leur propre agent lorsqu’il y en a un. Sur macOS, la RAM utilisée suit le relevé PhysMem de top et l’activité GPU utilise le pilote Apple lorsque le compteur est présent.
 
 Le fichier privé `lab-monitor-network.php` associe les équipements sans agent à des contrôles TCP explicitement configurés. Le test se limite aux adresses résolues dans le sous-réseau déclaré. Il fournit l’adresse et la joignabilité du service. La mesure du débit d’un NAS requiert les compteurs d’une interface du NAS ou du port du switch correspondant.
+
+L’inventaire des interfaces prévoit le nom d’interface, la source du débit, le switch et son port. Ces champs servent à préparer le raccordement d’une source. Les équipements sans configuration de collecte gardent leur état réseau existant.

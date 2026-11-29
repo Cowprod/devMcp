@@ -12,7 +12,7 @@ test -r "$current/vendor/autoload.php" && test -r "$nginx_include"
 backup=$(mktemp -d /var/backups/devmcp/lab-inventory-XXXXXXXX)
 printf '%s\n' "$current" > "$backup/previous-release"
 cp -p "$nginx_include" "$backup/nginx.conf"
-mariadb-dump --single-transaction --quick devmcp_distributed T_SITE T_ZONE T_EQUIPMENT T_EQUIPMENTTYPE T_RELATION T_RELATIONTYPE T_PLAN T_PLANITEM T_METRICTYPE T_ALERTRULE | gzip -c > "$backup/inventory.sql.gz"
+mariadb-dump --single-transaction --quick devmcp_distributed T_SITE T_ZONE T_EQUIPMENT T_EQUIPMENTTYPE T_RELATION T_RELATIONTYPE T_INTERFACE T_PLAN T_PLANITEM T_METRICTYPE T_ALERTRULE | gzip -c > "$backup/inventory.sql.gz"
 gzip -t "$backup/inventory.sql.gz"
 
 stage=$(mktemp -d "$pilot/release.XXXXXXXX")
@@ -26,6 +26,7 @@ mariadb devmcp_distributed < "$stage/database/lab-monitor/006_operational_invent
 mariadb devmcp_telemetry < "$stage/database/lab-monitor/007_proxmox_observation.sql"
 mariadb devmcp_distributed < "$stage/database/lab-monitor/003_catalogues.sql"
 mariadb devmcp_distributed < "$stage/database/lab-monitor/008_alert_catalogue.sql"
+mariadb devmcp_distributed < "$stage/database/lab-monitor/009_interface_counters.sql"
 if test -n "$import"; then php "$stage/bin/import-lab-inventory" "$import"; fi
 runuser -u www-data -- php -r '
 require $argv[1]."/vendor/autoload.php";

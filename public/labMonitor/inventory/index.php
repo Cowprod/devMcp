@@ -27,6 +27,12 @@ $aSites=Inventory::rows($oConn,'site');
 $aZones=Inventory::rows($oConn,'zone');
 $aTypes=Inventory::rows($oConn,'equipmentType');
 $aRelations=Inventory::rows($oConn,'relationType');
+$nInterfaceEquipment=null;
+if ($bEdit && $sSection==='interface' && $nId===null && isset($_GET['equipment'])) {
+    try {
+        $nInterfaceEquipment=Inventory::id($_GET['equipment'],'equipment',$sKey);
+    } catch (InvalidArgumentException) {}
+}
 require dirname(__DIR__).'/top.php';
 ?>
 <main class="container py-4">
@@ -48,7 +54,8 @@ require dirname(__DIR__).'/top.php';
                     <input type="hidden" name="section" value="<?= h($sSection) ?>">
                     <input type="hidden" name="item" value="<?= h($nId===null?'':Inventory::token($nId,$sSection,$sKey)) ?>">
                     <?php foreach ($aFields as $sField=>[$sLabel,$sMode]): ?>
-                        <?php $value=$aItem[$sPrefix.'_'.$sField]??($sField==='CH_NAME'?($aItem['EQU_CH_LABEL']??''):''); ?>
+                        <?php $value=$aItem[$sPrefix.'_'.$sField]??($sField==='CH_NAME'?($aItem['EQU_CH_LABEL']??''):'');
+                        if ($sSection==='interface' && $sField==='N_EQU_ID' && $nInterfaceEquipment!==null) $value=$nInterfaceEquipment; ?>
                         <div class="input-group mb-2">
                             <label class="input-group-text w-25 text-wrap text-start" for="<?= h($sField) ?>"><?= h($sLabel) ?></label>
                             <?php if ($sMode==='port' || $sMode==='geometry'): ?>
@@ -77,10 +84,14 @@ require dirname(__DIR__).'/top.php';
                             <?php endif; ?>
                         </div>
                     <?php endforeach; ?>
+                    <?php if ($sSection==='interface'): ?><p class="small">Les champs préparent la collecte. La configuration SNMP et ses secrets restent sur le serveur.</p><?php endif; ?>
                     <button type="submit" class="btn btn-success"><i class="fa-solid fa-floppy-disk me-2"></i>Enregistrer</button>
                     <a class="btn btn-secondary" href="<?= h($sBase) ?>">Retour</a>
                     <p id="inventoryStatus" class="small mt-2 mb-0" role="status"></p>
                 </form>
+                <?php if ($nId!==null && $sSection==='equipment'): ?>
+                    <p class="mt-2 mb-0"><a href="/lab-monitor/inventory?section=interface&amp;edit=&amp;equipment=<?= h(Inventory::token($nId,'equipment',$sKey)) ?>">Ajouter une interface réseau</a></p>
+                <?php endif; ?>
                 <?php if ($nId!==null && ($sSection!=='equipment' || ($aItem['EQU_CH_LOCALKEY']===null && $aItem['EQU_CH_MACHINE_ID']===null))): ?>
                     <form method="post" action="/lab-monitor/inventory/save" class="mt-3">
                         <input type="hidden" name="csrf" value="<?= h($sLabCsrf) ?>">
@@ -120,7 +131,8 @@ require dirname(__DIR__).'/top.php';
     <div class="table-responsive">
         <table class="table table-sm align-middle">
             <thead><tr><th>Action</th><th><?= $sSection==='relation'?'Relation':'Nom' ?></th>
-            <?php if ($sSection==='equipment'): ?><th>Localisation</th><th>Situation</th><?php endif; ?></tr></thead>
+            <?php if ($sSection==='equipment'): ?><th>Localisation</th><th>Situation</th><?php endif; ?>
+            <?php if ($sSection==='interface'): ?><th>Équipement</th><th>Source du débit</th><th>Switch et port</th><?php endif; ?></tr></thead>
             <tbody>
                 <?php foreach ($aRows as $nRow=>$aRow): ?>
                     <tr>
@@ -131,6 +143,12 @@ require dirname(__DIR__).'/top.php';
                             · <?= h($aRelations[$aRow['REL_N_RET_ID']]['RET_CH_NAME']??'—') ?>
                             · <?= h($aEquipment[$aRow['REL_N_EQU_TARGET_ID']]['EQU_CH_LABEL']??'—') ?></td>
                         <?php else: ?><td><?= h(Inventory::label($sSection,$aRow)) ?></td><?php endif; ?>
+                        <?php if ($sSection==='interface'): ?>
+                            <td><?= h($aEquipment[$aRow['INT_N_EQU_ID']]['EQU_CH_LABEL']??'—') ?></td>
+                            <td><?= h(Inventory::CHOICES['counterSource'][$aRow['INT_CH_COUNTERSOURCE']]??'') ?></td>
+                            <td><?= h($aEquipment[$aRow['INT_N_EQU_SWITCH_ID']]['EQU_CH_LABEL']??'') ?>
+                                <?= h($aRow['INT_CH_SWITCHPORT']??'') ?></td>
+                        <?php endif; ?>
                         <?php if ($sSection==='equipment'): ?>
                             <td><?= h($aSites[$aRow['EQU_N_SIT_ID']]['SIT_CH_NAME']??'Sans site') ?>
                             <?= h($aZones[$aRow['EQU_N_ZON_ID']]['ZON_CH_NAME']??'') ?></td>
