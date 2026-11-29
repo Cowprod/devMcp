@@ -49,7 +49,7 @@ try {
         exit;
     }
     $sEdit=$nSaved===null?'':'&edit='.urlencode(Inventory::token($nSaved,$sSection,$sKey));
-    header('Location: /lab-monitor/inventory?section='.urlencode($sSection).$sEdit.'&saved=1',true,303);
+    header('Location: /lab-monitor/inventory?section='.urlencode($sSection).$sEdit,true,303);
     exit;
 } catch (InvalidArgumentException $error) {
     if (http_response_code()!==403)

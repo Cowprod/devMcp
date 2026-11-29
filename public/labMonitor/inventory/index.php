@@ -24,6 +24,9 @@ try {
 }
 $bEdit=http_response_code()!==404 && array_key_exists('edit',$_GET);
 $sBase='/lab-monitor/inventory?section='.urlencode($sSection);
+$bAutosave=$nId!==null && !in_array($sSection,['plan','planItem','link'],true);
+$bCanArchive=$nId!==null && ($sSection!=='equipment' || ($aItem['EQU_CH_LOCALKEY']===null && $aItem['EQU_CH_MACHINE_ID']===null));
+$sFormId=$bModal?'modalInventoryForm':'inventoryForm';
 $aModalDefaults=[];
 if ($bModal) {
     $sBase.='&fragment=1';
@@ -64,12 +67,12 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
         <?php endforeach; ?>
     </nav>
 <?php endif; ?>
-    <?php if (isset($_GET['saved'])): ?><div class="alert alert-success" role="status">Inventaire enregistré.</div><?php endif; ?>
     <?php if ($bEdit): ?>
         <section class="card mb-4">
             <div class="card-body">
                 <h2 class="h5"><?= $nId===null?'Nouvelle fiche':h(Inventory::label($sSection,$aItem)) ?></h2>
-                <form <?= $bModal?'data-lab-modal-form="'.h($sBase).'"':'id="inventoryForm"' ?> method="post" action="/lab-monitor/inventory/save">
+                <form id="<?= h($sFormId) ?>" method="post" action="/lab-monitor/inventory/save"
+                      <?= $bAutosave?'data-lab-autosave':($bModal?'data-lab-modal-form="'.h($sBase).'"':'') ?>>
                     <input type="hidden" name="csrf" value="<?= h($sLabCsrf) ?>">
                     <input type="hidden" name="section" value="<?= h($sSection) ?>">
                     <input type="hidden" name="item" value="<?= h($nId===null?'':Inventory::token($nId,$sSection,$sKey)) ?>">
@@ -114,21 +117,29 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
                         </div>
                     <?php endforeach; ?>
                     <?php if ($sSection==='interface'): ?><p class="small">Les champs préparent la collecte. La configuration SNMP et ses secrets restent sur le serveur.</p><?php endif; ?>
-                    <button type="submit" class="btn btn-success"><i class="fa-solid fa-floppy-disk me-2"></i>Enregistrer</button>
-                    <a class="btn btn-secondary" data-lab-modal-nav href="<?= h($sBase) ?>">Retour</a>
-                    <p <?= $bModal?'':'id="inventoryStatus"' ?> class="small mt-2 mb-0" role="status"></p>
+                    <p class="small mb-0" role="status"></p>
                 </form>
                 <?php if (!$bModal && $nId!==null && $sSection==='equipment'): ?>
                     <p class="mt-2 mb-0"><a href="/lab-monitor/inventory?section=interface&amp;edit=&amp;equipment=<?= h(Inventory::token($nId,'equipment',$sKey)) ?>">Ajouter une interface réseau</a></p>
                 <?php endif; ?>
-                <?php if ($nId!==null && ($sSection!=='equipment' || ($aItem['EQU_CH_LOCALKEY']===null && $aItem['EQU_CH_MACHINE_ID']===null))): ?>
-                    <form <?= $bModal?'data-lab-modal-form="'.h($sBase).'"':'' ?> method="post" action="/lab-monitor/inventory/save" class="mt-3">
+            </div>
+            <div class="card-footer text-center">
+                <div class="btn-group">
+                    <?php if (!$bAutosave): ?>
+                        <button type="submit" form="<?= h($sFormId) ?>" class="btn btn-success"><i class="fa-solid fa-floppy-disk me-2"></i><?= $nId===null?'Créer':'Enregistrer' ?></button>
+                    <?php endif; ?>
+                    <a class="btn btn-secondary" data-lab-modal-nav href="<?= h($sBase) ?>">Retour</a>
+                    <?php if ($bCanArchive): ?>
+                        <button type="submit" form="<?= h($sFormId) ?>Archive" class="btn btn-danger">Archiver</button>
+                    <?php endif; ?>
+                </div>
+                <?php if ($bCanArchive): ?>
+                    <form id="<?= h($sFormId) ?>Archive" <?= $bModal?'data-lab-modal-form="'.h($sBase).'"':'' ?> method="post" action="/lab-monitor/inventory/save">
                         <input type="hidden" name="csrf" value="<?= h($sLabCsrf) ?>">
                         <input type="hidden" name="section" value="<?= h($sSection) ?>">
                         <input type="hidden" name="item" value="<?= h(Inventory::token($nId,$sSection,$sKey)) ?>">
                         <input type="hidden" name="archive" value="1">
-                        <button type="submit" class="btn btn-danger">Archiver</button>
-                        <?php if ($bModal): ?><p class="small" role="status"></p><?php endif; ?>
+                        <?php if ($bModal): ?><p class="small mb-0" role="status"></p><?php endif; ?>
                     </form>
                 <?php endif; ?>
             </div>
@@ -193,9 +204,5 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
 <?php if (!$bModal): ?>
 </main>
 <?php require __DIR__.'/adminModal.php'; ?>
-<?php if ($bEdit && $nId!==null): ?>
-<script src="/lab-monitor/assets/js/jquery.typing-0.2.0.min.js" defer></script>
-<script src="/lab-monitor/inventory/autosave.js" defer></script>
-<?php endif; ?>
 </body></html>
 <?php endif; ?>

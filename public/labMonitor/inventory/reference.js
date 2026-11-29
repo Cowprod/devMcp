@@ -47,7 +47,7 @@ document.addEventListener('submit',async event=>{
     const form=event.target;
     if (!form.matches('#modalAdminBody [data-lab-modal-form]')) return;
     event.preventDefault();
-    const button=form.querySelector('button[type=submit]');
+    const button=event.submitter??document.querySelector(`button[form="${form.id}"]`);
     const status=form.querySelector('[role=status]');
     button.disabled=true;
     status.textContent='Enregistrement…';

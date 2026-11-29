@@ -15,6 +15,8 @@
     </div>
 </div>
 <script src="/lab-monitor/assets/js/jquery-3.7.1.min.js" defer></script>
+<script src="/lab-monitor/assets/js/jquery.typing-0.2.0.min.js" defer></script>
 <script src="/lab-monitor/assets/bootstrap/js/bootstrap.bundle.min.js" defer></script>
 <script src="/lab-monitor/assets/js/script.js" defer></script>
 <script src="/lab-monitor/inventory/reference.js?v=<?= filemtime(__DIR__.'/reference.js') ?>" defer></script>
+<script src="/lab-monitor/inventory/autosave.js?v=<?= filemtime(__DIR__.'/autosave.js') ?>" defer></script>
