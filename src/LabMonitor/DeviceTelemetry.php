@@ -9,7 +9,8 @@ use RuntimeException;
 final class DeviceTelemetry
 {
     public const METRICS=['battery_percent','battery_temperature_celsius','charging','screen_on','wifi_rssi_dbm',
-        'wifi_link_mbps','memory_total','memory_used','disk_total','disk_free','uptime'];
+        'wifi_link_mbps','memory_total','memory_used','disk_total','disk_free','uptime',
+        'app_cpu_time_ms_delta','app_cpu_interval_ms'];
 
     public static function bindings(): array
     {
@@ -41,17 +42,23 @@ final class DeviceTelemetry
                 throw new InvalidArgumentException('Inventaire invalide');
             $facts=self::inventory($payload['inventory']);
         }
+        $db=self::requireEquipment($config,$id);
+        $ids=array_column(oRs('',__DIR__.'/metricType.sql','',false,'',$db),'MTT_N_ID','MTT_CH_KEY');
+        foreach ($values as $sample)
+            if (array_diff_key($sample,$ids)!==[])
+                throw new RuntimeException('Métrique non activée');
+        Store::recordTelemetry($config,$id,$times,$values,$ids,$facts,max($times),true);
+        return count($payload['samples']);
+    }
+
+    public static function requireEquipment(array $config,int $id): \PDO
+    {
         $db=Inventory::connection($config,'service:lab-monitor-device');
         $check='WHERE EQU_N_ID='.prepNum2Update($id).' AND EQU_N_MID IS NULL AND EQU_DT_SUPPRESSION IS NULL
             AND EQU_BL_ACTIVE=1 AND EQU_CH_MACHINE_ID IS NULL AND EQU_CH_LOCALKEY IS NULL';
         if (!getField('EQU_N_ID','T_EQUIPMENT',$check,$db))
             throw new InvalidArgumentException('Équipement indisponible');
-        $ids=array_column(oRs('',__DIR__.'/metricType.sql','',false,'',$db),'MTT_N_ID','MTT_CH_KEY');
-        foreach ($values as $sample)
-            if (array_diff_key($sample,$ids)!==[])
-                throw new RuntimeException('Métrique non activée');
-        Store::recordTelemetry($config,$id,$times,$values,$ids,$facts,max($times));
-        return count($payload['samples']);
+        return $db;
     }
 
     private static function inventory(array $inventory): array

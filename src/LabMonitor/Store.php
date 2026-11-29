@@ -77,6 +77,16 @@ final class Store
         return count($batch);
     }
 
+    public static function sampleDate(mixed $at): string
+    {
+        $now=time();
+        if (!is_string($at) || !preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/D',$at)
+            || ($time=strtotime($at))===false || gmdate('Y-m-d\TH:i:s\Z',$time)!==$at
+            || $time<$now-86400 || $time>$now+15)
+            throw new InvalidArgumentException('Horodatage invalide');
+        return gmdate('Y-m-d H:i:s',$time).'.000000';
+    }
+
     public static function normalizeBatch(array $batch,array $allowed): array
     {
         if (!array_is_list($batch) || $batch===[] || count($batch)>60)
@@ -88,12 +98,11 @@ final class Store
                 throw new InvalidArgumentException('Mesure invalide');
             $at = $sample['at']??null;
             $metrics = $sample['values']??null;
-            if (!is_string($at) || !preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/D',$at)
-                || ($time=strtotime($at))===false || gmdate('Y-m-d\TH:i:s\Z',$time)!==$at
-                || $time<time()-86400 || $time>time()+15 || !is_array($metrics)
-                || array_diff(array_keys($metrics),$allowed)!==[])
+            if (!is_array($metrics) || array_diff(array_keys($metrics),$allowed)!==[])
                 throw new InvalidArgumentException('Mesure invalide');
-            $date = gmdate('Y-m-d H:i:s',$time).'.000000';
+            if (array_key_exists('app_cpu_time_ms_delta',$metrics)!==array_key_exists('app_cpu_interval_ms',$metrics))
+                throw new InvalidArgumentException('Les deux compteurs CPU sont requis dans le même relevé');
+            $date=self::sampleDate($at);
             $times[]=$date;
             foreach ($metrics as $key=>$value) {
                 [$min,$max]=match($key) {
@@ -103,10 +112,12 @@ final class Store
                     'wifi_rssi_dbm'=>[-127,0],
                     'wifi_link_mbps'=>[0,100000],
                     'charging','screen_on'=>[0,1],
+                    'app_cpu_time_ms_delta'=>[0,9007199254740991],
+                    'app_cpu_interval_ms'=>[1,9007199254740991],
                     default=>[0,1e18],
                 };
                 if ((!is_int($value)&&!is_float($value)) || !is_finite((float)$value) || $value<$min || $value>$max
-                    || (in_array($key,['charging','screen_on'],true) && !in_array($value,[0,1],true)))
+                    || (in_array($key,['charging','screen_on','app_cpu_time_ms_delta','app_cpu_interval_ms'],true) && !is_int($value)))
                     throw new InvalidArgumentException('Valeur de mesure invalide');
                 $values[$date][$key]=$value;
             }
@@ -115,7 +126,7 @@ final class Store
         return [$times,$values];
     }
 
-    public static function recordTelemetry(array $config,int $equipment,array $times,array $values,array $ids,?array $inventory=null,?string $inventoryAt=null): void
+    public static function recordTelemetry(array $config,int $equipment,array $times,array $values,array $ids,?array $inventory=null,?string $inventoryAt=null,bool $mobile=false): void
     {
         $db=self::connect($config,'telemetry_write');
         $db->beginTransaction();
@@ -123,8 +134,10 @@ final class Store
             $watermark=Retention::watermark($db,true);
             if (strcmp(min($times),$watermark)<0)
                 throw new InvalidArgumentException('Mesure antérieure à la rétention brute');
+            $received=$mobile?'GREATEST(HBT_DT_RECEIVED,VALUES(HBT_DT_RECEIVED))'
+                :'IF(VALUES(HBT_DT_SAMPLE)>HBT_DT_SAMPLE,VALUES(HBT_DT_RECEIVED),HBT_DT_RECEIVED)';
             $row=$db->prepare("INSERT INTO T_HEARTBEAT (HBT_N_EQU_ID,HBT_DT_SAMPLE,HBT_DT_RECEIVED) VALUES (?,?,UTC_TIMESTAMP(6))
-                ON DUPLICATE KEY UPDATE HBT_DT_RECEIVED=IF(VALUES(HBT_DT_SAMPLE)>HBT_DT_SAMPLE,VALUES(HBT_DT_RECEIVED),HBT_DT_RECEIVED),
+                ON DUPLICATE KEY UPDATE HBT_DT_RECEIVED=$received,
                 HBT_DT_SAMPLE=GREATEST(HBT_DT_SAMPLE,VALUES(HBT_DT_SAMPLE))");
             $row->execute([$equipment,max($times)]);
             $params=[];

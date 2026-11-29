@@ -39,6 +39,8 @@ VALUES ('network_rx_bytes_second','Débit entrant mesuré','o/s',UTC_TIMESTAMP(6
        ('charging','Charge effective','bool',UTC_TIMESTAMP(6),'service:lab-monitor-migration',150),
        ('screen_on','Écran interactif','bool',UTC_TIMESTAMP(6),'service:lab-monitor-migration',160),
        ('wifi_rssi_dbm','Signal Wi-Fi','dBm',UTC_TIMESTAMP(6),'service:lab-monitor-migration',170),
-       ('wifi_link_mbps','Vitesse de liaison Wi-Fi','Mbit/s',UTC_TIMESTAMP(6),'service:lab-monitor-migration',180)
+       ('wifi_link_mbps','Vitesse de liaison Wi-Fi','Mbit/s',UTC_TIMESTAMP(6),'service:lab-monitor-migration',180),
+       ('app_cpu_time_ms_delta','Temps CPU de l’application','ms',UTC_TIMESTAMP(6),'service:lab-monitor-migration',190),
+       ('app_cpu_interval_ms','Intervalle de mesure CPU de l’application','ms',UTC_TIMESTAMP(6),'service:lab-monitor-migration',200)
 ON DUPLICATE KEY UPDATE MTT_CH_KEY=MTT_CH_KEY;
 COMMIT;

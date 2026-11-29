@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Cowprod\DevMcp\LabMonitor\DeviceTelemetry;
+use Cowprod\DevMcp\LabMonitor\DeviceLocation;
 use Cowprod\DevMcp\LabMonitor\DeviceEnrollment;
 use Cowprod\DevMcp\LabMonitor\Store;
 
@@ -29,14 +30,20 @@ try {
         ?? DeviceEnrollment::authenticate(Store::connect($config,'business_read'),$device,$match[1]);
     if ($id===null)
         fail(401,'invalid_device_credentials');
-    $body=file_get_contents('php://input',false,null,0,32769);
-    if (!is_string($body) || strlen($body)>32768)
+    $bLocation=($_SERVER['DEVMCP_LAB_DEVICE_LOCATION']??'')==='1';
+    $nMax=$bLocation?2048:32768;
+    $body=file_get_contents('php://input',false,null,0,$nMax+1);
+    if (!is_string($body) || strlen($body)>$nMax)
         fail(413,'payload_too_large');
     $payload=json_decode($body,true,8,JSON_THROW_ON_ERROR);
     if (!is_array($payload))
         throw new InvalidArgumentException('Lot invalide');
-    $count=DeviceTelemetry::ingest($config,$id,$payload);
-    echo json_encode(['protocol_version'=>1,'ok'=>true,'accepted'=>$count],JSON_THROW_ON_ERROR);
+    $result=['protocol_version'=>1,'ok'=>true];
+    if ($bLocation)
+        DeviceLocation::ingest($config,$id,$payload);
+    else
+        $result['accepted']=DeviceTelemetry::ingest($config,$id,$payload);
+    echo json_encode($result,JSON_THROW_ON_ERROR);
 } catch (InvalidArgumentException|JsonException) {
     fail(400,'invalid_payload');
 } catch (Throwable $error) {

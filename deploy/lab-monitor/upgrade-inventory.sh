@@ -36,6 +36,7 @@ mariadb devmcp_distributed < "$stage/database/lab-monitor/009_interface_counters
 mariadb devmcp_distributed < "$stage/database/lab-monitor/010_brands.sql"
 php "$stage/bin/migrate-lab-brands"
 mariadb devmcp_distributed < "$stage/database/lab-monitor/011_device_enrollment.sql"
+mariadb devmcp_telemetry < "$stage/database/lab-monitor/012_device_location.sql"
 bash "$source_root/deploy/lab-monitor/ensure-enrollment-key.sh"
 if test -n "$import"; then php "$stage/bin/import-lab-inventory" "$import"; fi
 runuser -u www-data -- php -r '

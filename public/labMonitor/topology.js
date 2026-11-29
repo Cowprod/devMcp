@@ -251,6 +251,11 @@
             const battery=value(item,'battery_percent'), batteryTemp=value(item,'battery_temperature_celsius');
             const signal=value(item,'wifi_rssi_dbm'), charging=value(item,'charging'), link=value(item,'wifi_link_mbps');
             const reported=facts.mobile??{};
+            const cpuTime=machine?.metrics?.app_cpu_time_ms_delta;
+            const cpuInterval=machine?.metrics?.app_cpu_interval_ms;
+            const appCpu=cpuTime?.at===cpuInterval?.at && cpuInterval?.value>0?100*cpuTime.value/cpuInterval.value:null;
+            field('CPU de l’application',appCpu==null?null:number.format(appCpu)+' % d’un cœur');
+            field('Dernière télémétrie reçue',machine?.received?time(machine.received):null);
             field('Modèle relevé',[reported.manufacturer,reported.model].filter(Boolean).join(' · '));
             field('Application de télémétrie',reported.app_version);
             field('Niveau API Android',reported.android_api);

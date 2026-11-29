@@ -6,6 +6,7 @@ $bZoneList=($_GET['zoneList']??null)==='1';
 $bLabFragment=$bModal||$bZoneList;
 require dirname(__DIR__).'/secure.php';
 
+use Cowprod\DevMcp\LabMonitor\DeviceLocation;
 use Cowprod\DevMcp\LabMonitor\Inventory;
 
 $sSection=is_string($_GET['section']??null) && isset(Inventory::TABLES[$_GET['section']])?$_GET['section']:'equipment';
@@ -65,6 +66,7 @@ if ($bEdit && $sSection==='interface' && $nId===null && isset($_GET['equipment']
         $nInterfaceEquipment=Inventory::id($_GET['equipment'],'equipment',$sKey);
     } catch (InvalidArgumentException) {}
 }
+$aPosition=!$bModal && $bEdit && $nId!==null && $sSection==='equipment' ? DeviceLocation::latest($aLabConfig,$nId) : null;
 if (!$bModal) require dirname(__DIR__).'/top.php';
 ?>
 <?php if (!$bModal): ?>
@@ -179,6 +181,19 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
         <?php endif; ?>
     <?php elseif (http_response_code()===404): ?>
         <div class="alert alert-warning">Fiche indisponible.</div>
+    <?php endif; ?>
+    <?php if ($aPosition!==null): ?>
+        <section class="card mb-4" aria-labelledby="deviceLocationTitle"><div class="card-body">
+            <h2 id="deviceLocationTitle" class="h5">Dernière position GPS</h2>
+            <dl class="row mb-0">
+                <dt class="col-sm-4">Latitude et longitude</dt>
+                <dd class="col-sm-8"><?= h($aPosition['DLO_N_LATITUDE']) ?>°, <?= h($aPosition['DLO_N_LONGITUDE']) ?>°</dd>
+                <dt class="col-sm-4">Précision</dt>
+                <dd class="col-sm-8"><?= $aPosition['DLO_N_ACCURACYM']===null?'Non communiquée':h($aPosition['DLO_N_ACCURACYM']).' m' ?></dd>
+                <dt class="col-sm-4">Relevée (UTC)</dt>
+                <dd class="col-sm-8 mb-0"><?= h(substr($aPosition['DLO_DT_OBSERVATION'],0,19)) ?></dd>
+            </dl>
+        </div></section>
     <?php endif; ?>
     <div class="d-flex justify-content-between align-items-center mb-2">
         <h2 class="h5 mb-0"><?= h($sTitle) ?></h2>

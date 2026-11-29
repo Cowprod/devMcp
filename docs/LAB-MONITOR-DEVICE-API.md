@@ -6,7 +6,7 @@ Développer une application Android ou iOS qui relève l’état d’une tablett
 
 **Lot 1, utilisable avec le serveur actuel** — IP de la tablette, inventaire Android, batterie, charge, température de la batterie, écran, RAM, stockage interne, état Wi-Fi et uptime.
 
-**Lot 2, extension du serveur à développer** — CPU et GPS. Les exemples dédiés décrivent le flux attendu pour cette extension. Le point d’entrée actuel refuse les champs supplémentaires avec un HTTP 400.
+**Lot 2** — Temps CPU de l’application dans la télémétrie et dernière position GPS dans l’administration, si le partage est activé.
 
 ## Flux de bout en bout
 
@@ -166,15 +166,13 @@ Content-Type: application/json
 - Sur `401`, signaler un problème de provisionnement. Sur `400`, vérifier les noms des champs, les unités et l’heure. Sur `413`, réduire le lot. Sur `415`, envoyer `application/json`.
 - Pour la première version, viser un relevé par minute quand l’app est ouverte. En arrière-plan, utiliser WorkManager avec une connexion disponible. Son intervalle périodique minimal est de 15 minutes et Android peut retarder l’exécution. [PeriodicWorkRequest](https://developer.android.com/reference/androidx/work/PeriodicWorkRequest)
 
-## Lot 2 · Flux CPU et GPS à implémenter côté serveur
-
-Ces exemples fixent la cible de développement. Le client v1 doit continuer à envoyer les autres mesures sur le point d’entrée actuel jusqu’à validation de l’extension.
+## Lot 2 · CPU de l’application et position GPS
 
 ### CPU
 
 Mesurer au minimum le **temps CPU du processus de l’app**. Calculer le delta de `Process.getElapsedCpuTime()` entre deux relevés, et le rapprocher du temps écoulé monotone sur le même intervalle. Reprendre un nouveau point de départ au redémarrage de l’app. Prévoir un champ séparé pour le CPU global de la tablette si une source système le fournit réellement. Une température CPU nécessite également une mesure dédiée. [Android Process](https://developer.android.com/reference/android/os/Process)
 
-Exemple du fragment `values` proposé pour une future version du flux :
+Envoyer les deux compteurs entiers (delta ≥ 0, intervalle > 0) dans le même objet `values` de `POST /v1/device/lab-monitor`. L’administration peut afficher le rapport en pourcentage d’un cœur. Un processus multicœur peut dépasser 100 %.
 
 ```json
 {
@@ -187,7 +185,7 @@ Exemple du fragment `values` proposé pour une future version du flux :
 
 Ajouter une option de partage **désactivée par défaut**. Au lancement du pilote, demander l’autorisation au moment où l’utilisateur active la localisation et relever la position pendant l’utilisation. Android peut accorder une position approximative. L’app garde la télémétrie normale quand l’utilisateur refuse ou désactive la permission. [Permissions Android](https://developer.android.com/training/permissions/requesting) · [Localisation approximative](https://developer.android.com/codelabs/approximate-location)
 
-Proposition de flux privé sur `POST /v1/device/lab-monitor/location` avec les mêmes identifiants d’installation. Conserver l’heure de la mesure, les coordonnées WGS84 et la précision en mètres quand elle est connue. Côté serveur, limiter la V1 de ce flux à la dernière position, derrière la session d’administration. Le flux SSE de la carte consultable via ZeroTier ne publie aucune coordonnée GPS.
+Envoyer en HTTPS par `POST /v1/device/lab-monitor/location` avec les mêmes en-têtes `X-DevMCP-Device`, `Authorization` et `Content-Type` que la télémétrie. Les coordonnées WGS84 et l’horodatage UTC du relevé sont requis. `accuracy_m` et `provider` sont facultatifs. Appliquer la même fenêtre temporelle que pour la télémétrie et limiter le corps à 2 Kio.
 
 ```json
 {
@@ -201,6 +199,10 @@ Proposition de flux privé sur `POST /v1/device/lab-monitor/location` avec les m
   }
 }
 ```
+
+TouchDeck renvoie `HTTP 200` avec `{"protocol_version":1,"ok":true}` pour un relevé GPS valide. Si l’app réessaie une position déjà connue ou plus ancienne, elle reçoit le même accusé de réception et la dernière position reste inchangée. L’API renvoie `401` si les identifiants sont invalides et `400` si le relevé est invalide.
+
+La dernière position est visible dans **Inventaire → Équipements → Modifier la fiche** après connexion administrateur. Les coordonnées ne transitent ni dans la télémétrie générale, ni dans son historique, ni dans la carte ou les flux SSE. La position a son propre horodatage. **Dernière télémétrie reçue** sur la carte indique la réception du dernier lot de mesures, avec ou sans GPS.
 
 ## Validation attendue pour le pilote
 
