@@ -56,7 +56,7 @@ final class Sampler
 
 final class HardwareSampler
 {
-    public static function read(bool $adb=false): array
+    public static function read(): array
     {
         $facts=['os'=>PHP_OS_FAMILY.' '.php_uname('r'),'architecture'=>php_uname('m'),
             'addresses'=>[],'temperatures'=>[],'gpus'=>[],'devices'=>[]];
@@ -98,16 +98,6 @@ final class HardwareSampler
                 $name=trim((string)@file_get_contents($path));
                 if ($name!=='')
                     $facts['devices'][]=['type'=>'USB','name'=>substr($name,0,180),'state'=>'connecté'];
-            }
-            if ($adb && is_executable('/usr/bin/adb')) {
-                $result=shell_exec('/usr/bin/timeout 3 /usr/bin/adb -H 127.0.0.1 -P 5037 devices -l 2>/dev/null');
-                foreach (preg_split('/\R/',(string)$result) as $line) {
-                    if (!preg_match('/^\S+\s+(device|offline|unauthorized)(?:\s|$)/',$line,$state))
-                        continue;
-                    preg_match('/\bmodel:(\S+)/',$line,$model);
-                    $facts['devices'][]=['type'=>'Android','name'=>str_replace('_',' ',$model[1]??'Appareil Android'),
-                        'state'=>match($state[1]) {'device'=>'autorisé','unauthorized'=>'non autorisé',default=>'hors ligne'}];
-                }
             }
         } elseif (PHP_OS_FAMILY==='Darwin') {
             $version=trim((string)shell_exec('/usr/bin/sw_vers -productVersion 2>/dev/null'));

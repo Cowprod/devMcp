@@ -35,6 +35,12 @@
     function gib(value) { return value===undefined ? '—' : format.format(value / 1024 ** 3) + ' Gio'; }
     function state(item) { return item.machine?.state ?? (item.observed?.state ? 'Constat ' + item.observed.state : 'Non supervisé'); }
 
+    function peripherals(machine) {
+        const usb=(machine?.host?.facts.devices??[]).filter(device=>device.type==='USB');
+        const android=(machine?.android?.devices??[]).map(device=>({...device,type:'Android'}));
+        return [...android,...usb];
+    }
+
     function renderNode(item, children) {
         const wrap = node('div','lab-node-wrapper');
         const button = node('button','lab-node');
@@ -47,7 +53,7 @@
         const cpu=metric(item.machine,'cpu_percent');
         const ram=metric(item.machine,'memory_used');
         const free=metric(item.machine,'disk_free');
-        const deviceCount=item.machine?.host?.facts.devices?.length ?? 0;
+        const deviceCount=peripherals(item.machine).length;
         const info=[state(item)];
         if (cpu!==undefined) info.push('CPU '+format.format(cpu)+' %');
         if (ram!==undefined) info.push('RAM '+gib(ram));
@@ -63,13 +69,13 @@
         elements.set(item.id,button);
         wrap.append(button);
         const nested=children.get(item.id)??[];
-        const peripherals=item.machine?.host?.facts.devices??[];
-        if (nested.length || peripherals.length) {
+        const attached=peripherals(item.machine);
+        if (nested.length || attached.length) {
             const group=node('div','lab-children');
             for (const child of nested) group.append(renderNode(child,children));
-            for (const device of peripherals.slice(0,5))
+            for (const device of attached.slice(0,5))
                 group.append(node('span','lab-small lab-muted',device.type+' · '+device.name));
-            if (peripherals.length>5) group.append(node('span','lab-small lab-muted','+'+(peripherals.length-5)+' périphériques dans la fiche'));
+            if (attached.length>5) group.append(node('span','lab-small lab-muted','+'+(attached.length-5)+' périphériques dans la fiche'));
             wrap.append(group);
         }
         return wrap;
@@ -99,8 +105,9 @@
         if (machine) {
             field('Dernière mesure',time(machine.sample));
             field('Dernier contact agent',time(machine.ping));
-            const os=[facts.os,facts.architecture].filter(Boolean).join(' · ');
+            const os=[facts.os??machine.registry_os,facts.architecture??machine.registry_architecture].filter(Boolean).join(' · ');
             field('Système',os||null);
+            if (machine.agent_version) field('Version de l’agent',machine.agent_version);
             const cpu=metric(machine,'cpu_percent');
             field('CPU',[facts.cpu,cpu===undefined?null:format.format(cpu)+' %'].filter(Boolean).join(' · ')||null);
             const ram=metric(machine,'memory_used');
@@ -113,7 +120,14 @@
                 + (gpu.vram_total===undefined?'':' · VRAM '+gib(gpu.vram_used)+' / '+gib(gpu.vram_total))));
             field('Températures',(facts.temperatures??[]).map(sensor=>sensor.label+' · '+format.format(sensor.celsius)+' °C'));
             field('Adresses IP',(facts.addresses??[]).map(ip=>ip.interface+' · '+ip.address+'/'+ip.prefix));
-            field('Périphériques',(facts.devices??[]).map(device=>device.type+' · '+device.name+(device.state?' · '+device.state:'')));
+            field('Périphériques',peripherals(machine).map(device=>[
+                device.type+' · '+device.name,
+                device.os?'Android '+device.os:null,
+                device.battery==null?null:device.battery+' % batterie',
+                device.storage==null?null:format.format(device.storage)+' Go libres',
+                device.state,
+            ].filter(Boolean).join(' · ')));
+            if (machine.android) field('Dernier inventaire ADB',time(machine.android.at));
             field('Observations système et périphériques',time(host?.at));
         } else if (item.note) field('Inventaire',item.note);
         details.replaceChildren(node('h2','h5 mb-1',item.label),node('span','lab-small lab-muted',item.kind),fields);
@@ -176,7 +190,7 @@
         const figures=[
             [snapshot.nodes.filter(item=>item.machine?.state==='En ligne').length,'Machines en ligne'],
             [snapshot.jobs.filter(job=>active.has(job.state)).length,'Tâches actives'],
-            [snapshot.nodes.reduce((total,item)=>total+(item.machine?.host?.facts.devices?.filter(device=>device.type==='Android').length??0),0),'Appareils ADB observés'],
+            [snapshot.nodes.reduce((total,item)=>total+(item.machine?.android?.devices?.length??0),0),'Appareils ADB observés'],
         ];
         summary.replaceChildren(...figures.map(([count,label])=>{
             const cell=node('div','lab-panel');cell.append(node('strong','',String(count)),node('span','',label));return cell;

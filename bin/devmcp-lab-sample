@@ -14,7 +14,7 @@ try {
     $disk=time()-(int)@file_get_contents($clock)>=(int)$config['disk_seconds'];
     $hardwareClock=$config['local_state'].'/hardware-at';
     $hardware=time()-(int)@file_get_contents($hardwareClock)>=60;
-    Store::ingest($config,null,[Sampler::read($config['local_state'].'/cpu.json',$disk)],null,$hardware?HardwareSampler::read(true):null);
+    Store::ingest($config,null,[Sampler::read($config['local_state'].'/cpu.json',$disk)],null,$hardware?HardwareSampler::read():null);
     if ($hardware)
         file_put_contents($hardwareClock,(string)time(),LOCK_EX);
     if ($disk)

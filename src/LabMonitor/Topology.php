@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Cowprod\DevMcp\LabMonitor;
 
+use Cowprod\DevMcp\Distributed\Admin\AndroidSnapshot;
 use Cowprod\DevMcp\Project\CowprodPhpSocle;
 
 final class Topology
@@ -18,16 +19,28 @@ final class Topology
         }
         CowprodPhpSocle::chargerPourCatalogue($config['socle'],'service:lab-monitor-topology');
         $business=Store::connect($config,'business_read');
-        $equipment=array_column(oRs('',__DIR__.'/equipment.sql','',false,'',$business),'EQU_N_ID','EQU_CH_LABEL');
+        $equipment=array_column(oRs('',__DIR__.'/equipment.sql','',false,'',$business),null,'EQU_CH_LABEL');
+        $android=AndroidSnapshot::read();
+        $adbDevices=$android['ok'] && $android['adb_available'] ? array_map(static fn(array $device): array => [
+            'name'=>(($device['device_name']??'') ?: $device['model']) ?: 'Appareil Android',
+            'state'=>$device['state'],'os'=>$device['android_version'],'battery'=>$device['battery_percent']??null,
+            'storage'=>$device['storage_free_gb']??null,
+        ],$android['devices']) : [];
         $nodes=[];
         $names=[];
         foreach ($layout['nodes'] as $node) {
             $key=$node['telemetry']??null;
             $item=$key===null?null:($dashboard[$key]??null);
+            $registry=$equipment[$key]??[];
             $node['machine']=$item===null?null:[
                 'state'=>$item['state'],'sample'=>$item['sample'],'ping'=>$item['ping'],
                 'metrics'=>array_intersect_key($item['metrics'],array_flip(['cpu_percent','load_1','memory_total','memory_used','disk_total','disk_free','uptime'])),
-                'host'=>$observations[$equipment[$key]??0]??null,
+                'host'=>$observations[$registry['EQU_N_ID']??0]??null,
+                'registry_os'=>$registry['MAC_CH_OS_FAMILY']??null,
+                'registry_architecture'=>$registry['MAC_CH_ARCHITECTURE']??null,
+                'agent_version'=>$registry['MAC_CH_AGENT_VERSION']??null,
+                'android'=>$key===$config['local_name'] && $android['ok']
+                    ? ['at'=>$android['generated_at_utc'],'devices'=>$adbDevices] : null,
             ];
             unset($node['telemetry']);
             $nodes[]=$node;
