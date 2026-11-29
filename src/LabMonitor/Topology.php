@@ -72,8 +72,7 @@ final class Topology
             if ($type===null || !isset($equipment[$from],$equipment[$to]))
                 continue;
             $kind=$type['RET_CH_KIND'];
-            if ($kind==='hosting' && $equipment[$from]['EQU_N_SIT_ID']===$equipment[$to]['EQU_N_SIT_ID']
-                && $equipment[$from]['EQU_N_ZON_ID']===$equipment[$to]['EQU_N_ZON_ID'])
+            if ($kind==='hosting')
                 $parents[$to]=$from;
             $relations[]=['from'=>$slug('equipment',$from),'to'=>$slug('equipment',$to),'kind'=>$kind,
                 'name'=>$type['RET_CH_NAME'],'inverse'=>$type['RET_CH_INVERSE'],'note'=>$relation['REL_CH_DESCRIPTION']];
