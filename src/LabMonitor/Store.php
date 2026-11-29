@@ -14,7 +14,8 @@ use Throwable;
 
 final class Store
 {
-    public const METRICS = ['cpu_percent','load_1','memory_total','memory_used','uptime','disk_total','disk_free'];
+    public const METRICS = ['cpu_percent','load_1','memory_total','memory_used','uptime','disk_total','disk_free',
+        'gpu_percent','temp_celsius','network_rx_bytes_second','network_tx_bytes_second'];
 
     public static function connect(array $config,string $section): PDO
     {
@@ -43,7 +44,8 @@ final class Store
             $times[]=$date;
             foreach ($metrics as $key=>$value) {
                 if ((!is_int($value)&&!is_float($value)) || !is_finite((float)$value) || $value<0
-                    || $value>1e18 || ($key==='cpu_percent' && $value>100))
+                    || $value>1e18 || (in_array($key,['cpu_percent','gpu_percent'],true) && $value>100)
+                    || ($key==='temp_celsius' && $value>150))
                     throw new InvalidArgumentException('Valeur de mesure invalide');
                 $values[$date][$key]=$value;
             }

@@ -11,13 +11,16 @@ final class Access
             || ($server['SERVER_ADDR']??null)!==($policy['listen_ipv4']??null))
             return false;
 
-        $peer=$server['DEVMCP_LAB_PEER']??null;
-        $cidr=$policy['client_cidr']??null;
+        return filter_var($policy['listen_ipv4']??null,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4)!==false
+            && self::containsIpv4($server['DEVMCP_LAB_PEER']??null,$policy['client_cidr']??null);
+    }
+
+    public static function containsIpv4(mixed $peer,mixed $cidr): bool
+    {
         if (!is_string($peer) || !is_string($cidr)
             || !preg_match('~^([^/]+)/([1-9][0-9]?)$~D',$cidr,$parts)
             || !filter_var($peer,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4)
             || !filter_var($parts[1],FILTER_VALIDATE_IP,FILTER_FLAG_IPV4)
-            || !filter_var($policy['listen_ipv4']??null,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4)
             || (int)$parts[2]>32)
             return false;
 

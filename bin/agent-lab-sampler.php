@@ -41,6 +41,13 @@ final class Sampler
             $total = trim((string)shell_exec('/usr/sbin/sysctl -n hw.memsize 2>/dev/null'));
             if (ctype_digit($total))
                 $values['memory_total'] = (int)$total;
+            $top=(string)shell_exec('LC_ALL=C /usr/bin/top -l 2 -s 1 -n 0 2>/dev/null');
+            if (preg_match_all('/^CPU usage: .*?([0-9.]+)% idle/m',$top,$matches))
+                $values['cpu_percent']=max(0,min(100,100-(float)end($matches[1])));
+            if (isset($values['memory_total']) && preg_match_all('/^PhysMem: ([0-9.]+)([KMGT]) used/m',$top,$matches)) {
+                $scale=['K'=>1024,'M'=>1024**2,'G'=>1024**3,'T'=>1024**4];
+                $values['memory_used']=min($values['memory_total'],(float)end($matches[1])*$scale[end($matches[2])]);
+            }
         }
         if ($disk) {
             $total = @disk_total_space('/');
@@ -50,7 +57,43 @@ final class Sampler
                 $values['disk_free'] = $free;
             }
         }
+        $values+=HardwareSampler::metrics();
+        $values+=self::network(dirname($stateFile).'/network.json');
         return ['at'=>gmdate('Y-m-d\TH:i:s\Z'),'values'=>$values];
+    }
+    private static function network(string $stateFile): array
+    {
+        if (PHP_OS_FAMILY==='Linux') {
+            $route=(string)@file_get_contents('/proc/net/route');
+            if (!preg_match('/^([a-zA-Z0-9_.:-]+)\s+00000000\s+\S+\s/m',$route,$matches))
+                return [];
+            $interface=$matches[1];
+            $rx=trim((string)@file_get_contents('/sys/class/net/'.$interface.'/statistics/rx_bytes'));
+            $tx=trim((string)@file_get_contents('/sys/class/net/'.$interface.'/statistics/tx_bytes'));
+        } elseif (PHP_OS_FAMILY==='Darwin') {
+            $route=(string)shell_exec('/sbin/route -n get default 2>/dev/null');
+            if (!preg_match('/^\s*interface: ([a-zA-Z0-9_.:-]+)$/m',$route,$matches))
+                return [];
+            $interface=$matches[1];
+            $stat=(string)shell_exec('/usr/sbin/netstat -ibn -I '.escapeshellarg($interface).' 2>/dev/null');
+            if (!preg_match('/^'.preg_quote($interface,'/').'\s+\d+\s+<Link#\d+>\s+.*?\s+(\d+)\s+\d+\s+(\d+)\s+\d+\s*$/m',$stat,$matches))
+                return [];
+            [$rx,$tx]=array_slice($matches,1);
+        } else {
+            return [];
+        }
+        if (!ctype_digit($rx) || !ctype_digit($tx))
+            return [];
+        $at=microtime(true);
+        $old=json_decode((string)@file_get_contents($stateFile),true);
+        file_put_contents($stateFile,json_encode(['at'=>$at,'interface'=>$interface,'rx'=>(int)$rx,'tx'=>(int)$tx],JSON_THROW_ON_ERROR),LOCK_EX);
+        if (!is_array($old) || ($old['interface']??null)!==$interface || $rx<$old['rx'] || $tx<$old['tx'])
+            return [];
+        $seconds=$at-$old['at'];
+        return $seconds>=1 && $seconds<=180?[
+            'network_rx_bytes_second'=>($rx-$old['rx'])/$seconds,
+            'network_tx_bytes_second'=>($tx-$old['tx'])/$seconds,
+        ]:[];
     }
 }
 
@@ -68,15 +111,8 @@ final class HardwareSampler
             if (preg_match('/^model name\s*:\s*(.+)$/m',(string)$cpu,$match))
                 $facts['cpu']=trim($match[1]);
             $facts['addresses']=self::linuxAddresses();
-            foreach (glob('/sys/class/hwmon/hwmon*/temp*_input') ?: [] as $path) {
-                $value=trim((string)@file_get_contents($path));
-                if (!is_numeric($value) || (float)$value<0 || (float)$value>150000)
-                    continue;
-                $label=trim((string)@file_get_contents(str_replace('_input','_label',$path)));
-                $chip=trim((string)@file_get_contents(dirname($path).'/name'));
-                $facts['temperatures'][]=['label'=>trim($chip.' '.($label?:basename($path,'_input'))),'celsius'=>(float)$value/1000];
-            }
-            foreach (glob('/sys/class/drm/card[0-9]/device') ?: [] as $path) {
+            $facts['temperatures']=self::linuxTemperatures();
+            foreach (glob('/sys/class/drm/card[0-9]*/device') ?: [] as $path) {
                 $device=basename((string)realpath($path));
                 if (!preg_match('/^[a-f0-9]{4}:[a-f0-9]{2}:[a-f0-9]{2}\.[0-7]$/D',$device))
                     continue;
@@ -107,9 +143,15 @@ final class HardwareSampler
                 $facts['cpu']=$cpu;
             $facts['addresses']=self::darwinAddresses();
             $displays=json_decode((string)shell_exec('/usr/sbin/system_profiler SPDisplaysDataType -timeout 3 -json 2>/dev/null'),true);
-            foreach ($displays['SPDisplaysDataType']??[] as $gpu)
-                if (is_string($gpu['sppci_model']??null) && $gpu['sppci_model']!=='')
-                    $facts['gpus'][]=['name'=>substr($gpu['sppci_model'],0,180)];
+            $activity=self::appleGpu();
+            foreach ($displays['SPDisplaysDataType']??[] as $gpu) {
+                if (!is_string($gpu['sppci_model']??null) || $gpu['sppci_model']==='')
+                    continue;
+                $device=['name'=>substr($gpu['sppci_model'],0,180)];
+                if ($activity!==null && count($displays['SPDisplaysDataType'])===1)
+                    $device['usage']=$activity;
+                $facts['gpus'][]=$device;
+            }
         }
         foreach (['addresses'=>32,'temperatures'=>24,'gpus'=>8,'devices'=>32] as $key=>$max)
             $facts[$key]=array_slice($facts[$key],0,$max);
@@ -127,6 +169,53 @@ final class HardwareSampler
         }
         unset($entry);
         return $facts;
+    }
+
+    public static function metrics(): array
+    {
+        $values=[];
+        if (PHP_OS_FAMILY==='Linux') {
+            $temps=self::linuxTemperatures();
+            if ($temps)
+                $values['temp_celsius']=max(array_column($temps,'celsius'));
+            $activity=[];
+            foreach (glob('/sys/class/drm/card[0-9]*/device/gpu_busy_percent') ?: [] as $file) {
+                $reading=trim((string)@file_get_contents($file));
+                if (ctype_digit($reading) && (int)$reading<=100)
+                    $activity[]=(int)$reading;
+            }
+            if ($activity)
+                $values['gpu_percent']=max($activity);
+        } elseif (PHP_OS_FAMILY==='Darwin') {
+            $usage=self::appleGpu();
+            if ($usage!==null)
+                $values['gpu_percent']=$usage;
+        }
+        return $values;
+    }
+
+    private static function appleGpu(): ?int
+    {
+        if (php_uname('m')!=='arm64')
+            return null;
+        $info=(string)shell_exec('/usr/sbin/ioreg -r -c IOAccelerator -d 1 -w 0 2>/dev/null');
+        if (!preg_match('/"Device Utilization %"\s*=\s*([0-9]{1,3})(?:[,}])/', $info,$match) || (int)$match[1]>100)
+            return null;
+        return (int)$match[1];
+    }
+
+    private static function linuxTemperatures(): array
+    {
+        $sensors=[];
+        foreach (glob('/sys/class/hwmon/hwmon*/temp*_input') ?: [] as $path) {
+            $value=trim((string)@file_get_contents($path));
+            if (!is_numeric($value) || (float)$value<0 || (float)$value>150000)
+                continue;
+            $label=trim((string)@file_get_contents(str_replace('_input','_label',$path)));
+            $chip=trim((string)@file_get_contents(dirname($path).'/name'));
+            $sensors[]=['label'=>trim($chip.' '.($label?:basename($path,'_input'))),'celsius'=>(float)$value/1000];
+        }
+        return $sensors;
     }
 
     private static function linuxAddresses(): array

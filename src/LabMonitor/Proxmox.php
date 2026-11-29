@@ -6,6 +6,7 @@ namespace Cowprod\DevMcp\LabMonitor;
 use DateTimeImmutable;
 use DateTimeZone;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 
 final class Proxmox
 {
@@ -29,6 +30,27 @@ final class Proxmox
         return array_column($rows,null,'id');
     }
 
+    private static function temperature(array $host): ?float
+    {
+        $sensor=$host['sensors']??null;
+        if (!is_array($sensor))
+            return null;
+        $process=new Process(['/usr/bin/ssh','-T','-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes',
+            '-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='.$sensor['known_hosts'],
+            '-o','GlobalKnownHostsFile=/dev/null','-o','ConnectTimeout=2','-i',$sensor['key'],
+            'devmcp-sensor@'.$host['ip']],timeout:3);
+        try {
+            $process->run();
+            if (!$process->isSuccessful())
+                return null;
+        } catch (\Throwable) {
+            return null;
+        }
+        $values=array_filter(preg_split('/\R/',trim($process->getOutput())),static fn(string $reading): bool=>
+            ctype_digit($reading) && (int)$reading<=150000);
+        return $values?max(array_map('intval',$values))/1000:null;
+    }
+
     public static function collect(array $config,array $hosts): int
     {
         $business=Inventory::connection($config,'service:lab-monitor-proxmox');
@@ -47,6 +69,7 @@ final class Proxmox
                 error_log('Lab Monitor Proxmox '.$host['name'].' : '.$error->getMessage());
                 continue;
             }
+            $temperature=self::temperature($host);
             foreach ($host['equipment'] as $resource=>[$id,$expectedName]) {
                 $row=$resources[$resource]??null;
                 if ($row===null || ($row['name']??$row['node']??null)!==$expectedName || !isset($equipment[$id]))
@@ -61,6 +84,8 @@ final class Proxmox
                 $values=[];
                 $rx=$tx=null;
                 if ($state==='online') {
+                    if ($row['type']==='node' && $temperature!==null)
+                        $values['temp_celsius']=$temperature;
                     if (is_numeric($row['cpu']??null))
                         $values['cpu_percent']=max(0,min(100,100*(float)$row['cpu']));
                     foreach (['maxmem'=>'memory_total','mem'=>'memory_used','uptime'=>'uptime'] as $field=>$metric)

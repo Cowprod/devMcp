@@ -10,7 +10,7 @@ use PDO;
 final class History
 {
     public const PERIODS=['1h'=>[3600,60],'24h'=>[86400,120],'7d'=>[604800,900]];
-    public const METRICS=['cpu_percent','memory_used','disk_free'];
+    public const METRICS=['cpu_percent','memory_used','disk_free','gpu_percent','temp_celsius'];
 
     public static function equipment(array $config): array
     {

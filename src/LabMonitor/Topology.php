@@ -92,6 +92,12 @@ final class Topology
             $vm=$proxmox[$id]??null;
             $agentFresh=isset($item['ping']) && strtotime($item['ping'].' UTC')>=time()-120;
             $metrics=$item['metrics']??[];
+            $host=$observations[$id]??null;
+            $probe=$host['facts']['probe']??null;
+            if ($probe!==null) {
+                $probe['at']=$host['at'];
+                $probe['fresh']=strtotime($host['at'].' UTC')>=time()-150;
+            }
             $last=$item['sample']??null;
             $state=$item['state']??'Non supervisé';
             if ($vm!==null && ($vm['fresh'] || $state==='Non supervisé')) {
@@ -131,11 +137,11 @@ final class Topology
                 'brand'=>$record['EQU_CH_BRAND'],'model'=>$record['EQU_CH_MODEL'],'disposition'=>$record['EQU_CH_DISPOSITION'],
                 'dispositionLabel'=>Inventory::CHOICES['disposition'][$record['EQU_CH_DISPOSITION']]??null,
                 'edit'=>$tokens[$id][0],'history'=>$tokens[$id][1],'adb'=>$adb,'adbLive'=>$androidRecent && $adb!==null && $adb['state']==='device',
-                'state'=>$state,
-                'machine'=>($isCentral || $record['EQU_CH_MACHINE_ID']!==null || isset($observations[$id]) || $vm!==null)?[
+                'state'=>$state,'networkProbe'=>$probe,
+                'machine'=>($isCentral || $record['EQU_CH_MACHINE_ID']!==null || ($host!==null && $probe===null) || $vm!==null)?[
                     'state'=>$state,'sample'=>$last,'ping'=>$item['ping']??null,'agent_live'=>$agentFresh,
                     'metrics'=>$metrics,'proxmox'=>$vm===null?null:['at'=>$vm['at'],'fresh'=>$vm['fresh'],'state'=>$vm['state']],
-                    'host'=>$observations[$id]??null,
+                    'host'=>$probe===null?$host:null,
                     'registry_os'=>$agent['MAC_CH_OS_FAMILY']??null,
                     'registry_architecture'=>$agent['MAC_CH_ARCHITECTURE']??null,
                     'agent_version'=>$agent['MAC_CH_AGENT_VERSION']??null,

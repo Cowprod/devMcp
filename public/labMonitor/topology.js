@@ -21,7 +21,7 @@
         observed:['#68e6cf','Appareil observé par ADB',[3,3]], traffic:['#c7a5ff','Collecte HTTPS',[5,5]],
         work:['#64dcff','Tâche devMCP',[8,5]],
     };
-    const defaultPrefs = {sites:true,details:true,activity:true,telemetry:true,alerts:true,health:true,machines:true,order:'sites-first',density:'normal',
+    const defaultPrefs = {sites:true,details:true,activity:true,telemetry:true,alerts:true,health:true,machines:true,storage:true,order:'sites-first',density:'normal',
         vm:true,peripherals:true,networks:true,metrics:true,offline:true,unmonitored:true,layer:'overview',zoom:100};
     const storageKey = 'devmcp.lab.layout.v2';
     let prefs = {...defaultPrefs};
@@ -78,12 +78,16 @@
     function value(item,key) { return item.machine?.metrics?.[key]?.value; }
     function gib(value) { return value==null?'—':number.format(value/1024**3)+' Gio'; }
     function status(item) {
+        const probe=item.networkProbe;
+        if (probe?.fresh) return probe.service+(probe.reachable?' joignable':' injoignable');
         return item.adbLive?'Connecté ADB':item.state==='Non supervisé'&&item.disposition!=='in_service'?
             (item.dispositionLabel??item.state):item.state;
     }
     function kind(item) { return item.kind.toLowerCase(); }
     function ip(item) {
         const addresses=item.machine?.host?.facts.addresses??[];
+        if (item.networkProbe?.fresh && item.networkProbe.ips.length)
+            return {address:item.networkProbe.ips[0]};
         return addresses.find(a=>a.address.includes('.') && a.interface.startsWith('zt')) ??
             addresses.find(a=>a.address.includes('.') && !a.address.startsWith('127.') && a.interface!=='lo');
     }
@@ -105,12 +109,16 @@
         return free==null||!total?null:100*(total-free)/total;
     }
     function gpuUsage(item) {
+        const usage=recent(item,'gpu_percent');
+        if (usage!=null) return usage;
         const host=item.machine?.host;
         if (!host || Date.now()-date(host.at)>=180000) return null;
         const values=host.facts.gpus.map(gpu=>gpu.usage).filter(value=>value!=null);
         return values.length?Math.max(...values):null;
     }
     function temperature(item) {
+        const reading=recent(item,'temp_celsius');
+        if (reading!=null) return reading;
         const host=item.machine?.host;
         const sensors=host?.facts.temperatures??[];
         return host && Date.now()-date(host.at)<180000 && sensors.length?Math.max(...sensors.map(sensor=>sensor.celsius)):null;
@@ -128,7 +136,7 @@
         page.classList.toggle('compact',prefs.density==='compact');
         layout.classList.toggle('details-first',prefs.order==='details-first');
         layout.classList.toggle('no-sites',!prefs.sites&&!prefs.health);
-        layout.classList.toggle('no-side',!prefs.details&&!prefs.telemetry&&!prefs.alerts);
+        layout.classList.toggle('no-side',!prefs.details&&!prefs.telemetry&&!prefs.alerts&&!prefs.storage);
         byId('mapSitePanel').hidden=!prefs.sites;
         byId('mapHealth').hidden=!prefs.health;
         byId('mapHealth').parentElement.hidden=!prefs.sites&&!prefs.health;
@@ -136,13 +144,14 @@
         details.hidden=!prefs.details;
         byId('mapTelemetry').hidden=!prefs.telemetry;
         byId('mapAlerts').hidden=!prefs.alerts;
-        details.parentElement.hidden=!prefs.details&&!prefs.telemetry&&!prefs.alerts;
+        byId('mapStorage').hidden=!prefs.storage;
+        details.parentElement.hidden=!prefs.details&&!prefs.telemetry&&!prefs.alerts&&!prefs.storage;
         byId('mapActivity').hidden=!prefs.activity;
         prefs.zoom=Math.max(75,Math.min(175,prefs.zoom));
         area.style.width=prefs.zoom>100?prefs.zoom+'%':'100%';
         area.style.fontSize=Math.min(1.2,prefs.zoom/100)+'rem';
         page.classList.toggle('compact',prefs.density==='compact'||prefs.zoom<100);
-        for (const key of ['sites','details','activity','telemetry','alerts','health','machines'])
+        for (const key of ['sites','details','activity','telemetry','alerts','health','machines','storage'])
             dialog.querySelector(`[name=${key}]`).checked=prefs[key];
         for (const key of ['order','density'])
             dialog.querySelector(`[name=${key}]`).value=prefs[key];
@@ -178,6 +187,12 @@
         field('Matériel',[item.brand,item.model].filter(Boolean).join(' · '));
         field('Description',item.description);
         field('Services',item.services.map(service=>[service.name,service.protocol,service.port].filter(Boolean).join(' · ')));
+        if (item.networkProbe) {
+            const probe=item.networkProbe;
+            field('Service réseau',probe.service+' · TCP '+probe.port);
+            field('Adresses relevées',probe.ips);
+            field('Vérifié',time(probe.at));
+        }
         if (item.adb) {
             field('Dernier relevé ADB',time(item.adb.at));
             field('Système',item.adb.os?'Android '+item.adb.os:null);
@@ -197,7 +212,11 @@
             field('Disque racine',disk==null?null:gib(value(item,'disk_free'))+' libres sur '+gib(disk));
             field('GPU',(facts.gpus??[]).map(gpu=>gpu.name + (gpu.usage==null?'':' · '+number.format(gpu.usage)+' %')
                 + (gpu.vram_total==null?'':' · VRAM '+gib(gpu.vram_used)+' / '+gib(gpu.vram_total))));
-            field('Températures',(facts.temperatures??[]).map(sensor=>sensor.label+' · '+number.format(sensor.celsius)+' °C'));
+            const activity=gpuUsage(item);
+            field('Activité GPU',activity==null?null:number.format(activity)+' %');
+            const sensors=(facts.temperatures??[]).map(sensor=>sensor.label+' · '+number.format(sensor.celsius)+' °C');
+            const hottest=temperature(item);
+            field('Températures',sensors.length?sensors:hottest==null?null:number.format(hottest)+' °C (maximum des sondes disponibles)');
             field('Débit réseau mesuré',network(item));
             field('Interfaces et IP',(facts.addresses??[]).map(ip=>ip.interface+' · '+ip.address+'/'+ip.prefix));
             field('Périphériques',[
@@ -234,7 +253,8 @@
         button.setAttribute('aria-pressed',String(item.id===selected));
         const current=status(item);
         const title=element('span','lab-node-main');
-        const dot=element('span','lab-dot'+ (['En ligne','Connecté ADB'].includes(current)?' live':current==='Hors ligne'?' offline':''));
+        const dot=element('span','lab-dot'+ (['En ligne','Connecté ADB'].includes(current) || (item.networkProbe?.fresh&&item.networkProbe.reachable)
+            ?' live':current==='Hors ligne' || (item.networkProbe?.fresh&&!item.networkProbe.reachable)?' offline':''));
         dot.setAttribute('aria-hidden','true');
         dot.title=current;
         title.append(icon(deviceIcon(item),'lab-node-icon'),element('span','lab-node-label',item.label),dot);
@@ -301,7 +321,7 @@
         if (!prefs.peripherals && /tablette|téléphone|périphérique|imprimante/.test(kind(item))) return false;
         if (!prefs.networks && /switch|routeur|réseau|wi-fi/.test(kind(item))) return false;
         if (!prefs.offline && item.state==='Hors ligne') return false;
-        return prefs.unmonitored || item.state!=='Non supervisé' || item.adbLive;
+        return prefs.unmonitored || item.state!=='Non supervisé' || item.adbLive || item.networkProbe?.fresh;
     }
 
     function renderSites() {
@@ -494,17 +514,18 @@
         byId('mapHealth').replaceChildren(heading('État des équipements','chart-pie'),wrap);
     }
 
-    function gauge(label,graphic,reading,count,tone) {
+    function gauge(label,graphic,reading,count,tone,unit) {
         const block=element('div','lab-gauge tone-'+tone);
         const dial=element('div','lab-gauge-dial');
-        const displayed=reading==null?'—':number.format(reading)+' %';
+        const displayed=reading==null?'—':number.format(reading)+' '+unit;
         if (reading!==null) {
             dial.style.setProperty('--fill',Math.max(0,Math.min(100,reading))+'%');
             dial.setAttribute('role','meter');
             dial.setAttribute('aria-label',label);
             dial.setAttribute('aria-valuemin','0');
             dial.setAttribute('aria-valuemax','100');
-            dial.setAttribute('aria-valuenow',String(Math.round(reading)));
+            dial.setAttribute('aria-valuenow',String(Math.max(0,Math.min(100,Math.round(reading)))));
+            dial.setAttribute('aria-valuetext',displayed);
         } else dial.title='Mesure indisponible';
         dial.append(element('strong','lab-ring-center',displayed));
         const caption=element('div','lab-gauge-label');
@@ -516,19 +537,21 @@
     function telemetry() {
         const panel=byId('mapTelemetry'), items=devicesForSite();
         const gauges=element('div','lab-gauges');
-        for (const [label,graphic,measure,tone] of [
-            ['CPU','microchip',item=>recent(item,'cpu_percent'),'cpu'],
-            ['RAM','memory',item=>percent(recent(item,'memory_used'),recent(item,'memory_total')),'ram'],
-            ['Disque','hard-drive',usedDisk,'disk'],
+        for (const [label,graphic,measure,tone,unit] of [
+            ['CPU','microchip',item=>recent(item,'cpu_percent'),'cpu','%'],
+            ['RAM','memory',item=>percent(recent(item,'memory_used'),recent(item,'memory_total')),'ram','%'],
+            ['Disque','hard-drive',usedDisk,'disk','%'],
+            ['GPU','display',gpuUsage,'purple','%'],
+            ['Temp. max','temperature-half',temperature,'red','°C'],
         ]) {
             const values=items.map(measure).filter(v=>v!=null);
-            const mean=values.length?values.reduce((sum,v)=>sum+v,0)/values.length:null;
-            gauges.append(gauge(label,graphic,mean,values.length,tone));
+            const reading=values.length?(unit==='°C'?Math.max(...values):values.reduce((sum,v)=>sum+v,0)/values.length):null;
+            gauges.append(gauge(label,graphic,reading,values.length,tone,unit));
         }
         const measured=items.filter(item=>recent(item,'network_rx_bytes_second')!=null || recent(item,'network_tx_bytes_second')!=null);
         const network=element('div','lab-network');
         const caption=element('div','lab-network-label');
-        caption.append(icon('network-wired'),document.createTextNode(' Débit des VM'),element('small','lab-muted',measured.length?' · '+measured.length+' VM':''));
+        caption.append(icon('network-wired'),document.createTextNode(' Débits relevés'),element('small','lab-muted',measured.length?' · '+measured.length+' sources':''));
         network.append(caption);
         for (const [direction,key,tone] of [['arrow-down','network_rx_bytes_second','cpu'],['arrow-up','network_tx_bytes_second','purple']]) {
             const sample=measured.map(item=>recent(item,key)).filter(v=>v!=null);
@@ -547,7 +570,7 @@
         const items=devicesForSite().filter(item=>item.machine);
         const table=element('table','lab-metrics-table');
         const head=element('thead',''), headers=element('tr','');
-        for (const label of ['Machine','CPU','RAM','Disque','Temp.']) headers.append(element('th','',label));
+        for (const label of ['Machine','CPU','RAM','GPU','Disque','Temp.']) headers.append(element('th','',label));
         head.append(headers);
         const body=element('tbody','');
         for (const item of items) {
@@ -563,14 +586,14 @@
             for (const [reading,tone] of [
                 [recent(item,'cpu_percent'),'cpu'],
                 [percent(recent(item,'memory_used'),recent(item,'memory_total')),'ram'],
-                [usedDisk(item),'disk'],
+                [gpuUsage(item),'purple'],[usedDisk(item),'disk'],
             ]) {
                 const cell=element('td','');
                 if (reading==null) cell.textContent='—';
                 else {
                     const meter=element('meter','lab-meter tone-'+tone);
                     meter.min=0;meter.max=100;meter.value=reading;
-                    meter.setAttribute('aria-label',item.label+' '+{cpu:'CPU',ram:'RAM',disk:'Disque'}[tone]);
+                    meter.setAttribute('aria-label',item.label+' '+{cpu:'CPU',ram:'RAM',purple:'GPU',disk:'Disque'}[tone]);
                     cell.append(meter,element('span','',number.format(Math.round(reading))+' %'));
                 }
                 row.append(cell);
@@ -618,6 +641,26 @@
         }):[element('p','lab-muted mb-0','Aucune activité pour ces filtres.')]));
     }
 
+    function renderStorage() {
+        const panel=byId('mapStorage');
+        panel.replaceChildren(heading('NAS et réseau','server'));
+        const list=element('div','lab-storage-list');
+        const devices=devicesForSite().filter(item=>kind(item)==='nas');
+        for (const item of devices) {
+            const probe=item.networkProbe;
+            const entry=element('button','lab-storage-row');
+            entry.type='button';
+            entry.addEventListener('click',()=>selectItem(item.id));
+            const text=element('span','');
+            text.append(element('strong','d-block',item.label),
+                element('small','lab-muted',probe?.fresh?[status(item),probe.ips[0]].filter(Boolean).join(' · '):'Réseau non supervisé'));
+            const dot=element('span','lab-health-dot '+(probe?.fresh?(probe.reachable?'is-online':'is-offline'):''));
+            entry.append(dot,text);
+            list.append(entry);
+        }
+        panel.append(devices.length?list:element('p','small lab-muted mb-0','Aucun NAS sur ce site.'));
+    }
+
     function renderAlerts() {
         const panel=byId('mapAlerts');
         panel.replaceChildren(heading('Alertes','triangle-exclamation'));
@@ -640,7 +683,7 @@
         stamp.title=time(data.refreshed);
         const at=date(data.refreshed);
         stamp.textContent=Number.isFinite(at)?shortClock.format(at):'—';
-        renderSites();figures();renderHealth();renderMap();renderDetails();telemetry();renderAlerts();renderMachines();renderJournal();
+        renderSites();figures();renderHealth();renderMap();renderDetails();telemetry();renderAlerts();renderMachines();renderStorage();renderJournal();
     }
     function updatePrefs() { save();applyPrefs();render(); }
     byId('mapConfigure').addEventListener('click',()=>dialog.showModal());

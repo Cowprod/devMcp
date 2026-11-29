@@ -11,6 +11,8 @@
         ['cpu_percent', 'Utilisation CPU', '%', '#7afcd8', 1],
         ['memory_used', 'RAM utilisée', 'Gio', '#a4b7ff', 1024 ** 3],
         ['disk_free', 'Espace disque libre', 'Gio', '#ffbcdf', 1024 ** 3],
+        ['gpu_percent', 'Utilisation GPU', '%', '#b39bff', 1],
+        ['temp_celsius', 'Température mesurée', '°C', '#ffbd85', 1],
     ];
     let pending;
     let snapshot;
@@ -42,8 +44,8 @@
         const plotWidth = Math.max(1, width - left - 10);
         const plotHeight = bottom - 12;
         const values = points.map(point => point[1]);
-        const min = key === 'cpu_percent' ? 0 : Math.max(0, Math.min(...values) - 0.5);
-        const max = key === 'cpu_percent' ? 100 : Math.max(min + 1, Math.max(...values) + 0.5);
+        const min = unit === '%' ? 0 : Math.max(0, Math.min(...values) - 0.5);
+        const max = unit === '%' ? 100 : Math.max(min + 1, Math.max(...values) + 0.5);
         ctx.font = '11px system-ui, sans-serif';
         ctx.fillStyle = foreground;
         ctx.strokeStyle = foreground;

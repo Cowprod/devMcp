@@ -44,7 +44,7 @@ require __DIR__.'/top.php';
             <h2 class="h5">Disposition du tableau de bord</h2>
             <fieldset class="mb-3">
                 <legend class="fs-6">Panneaux visibles</legend>
-                <?php foreach (['sites'=>'Sites','details'=>'Fiche équipement','activity'=>'Activité','telemetry'=>'Aperçu télémétrique','alerts'=>'Alertes','health'=>'État des équipements','machines'=>'Machines'] as $block=>$label): ?>
+                <?php foreach (['sites'=>'Sites','details'=>'Fiche équipement','activity'=>'Activité','telemetry'=>'Aperçu télémétrique','alerts'=>'Alertes','health'=>'État des équipements','machines'=>'Machines','storage'=>'NAS et réseau'] as $block=>$label): ?>
                 <div class="form-check form-switch"><input id="pref-<?= $block ?>" class="form-check-input" type="checkbox" name="<?= $block ?>"><label for="pref-<?= $block ?>" class="form-check-label"><?= $label ?></label></div>
                 <?php endforeach; ?>
             </fieldset>
@@ -112,6 +112,7 @@ require __DIR__.'/top.php';
             <section class="lab-panel" id="mapTelemetry" aria-label="Aperçu télémétrique"></section>
             <aside class="lab-details" id="mapDetails" aria-label="Fiche de l’équipement"></aside>
             <section class="lab-panel" id="mapAlerts" aria-label="Alertes actives"></section>
+            <section class="lab-panel" id="mapStorage" aria-label="NAS et réseau"></section>
         </div>
         <section class="lab-panel lab-machines" id="mapMachines" aria-label="Métriques des machines"></section>
         <section class="lab-activity" id="mapActivity" aria-labelledby="mapActivityTitle">

@@ -6,6 +6,7 @@ use Cowprod\DevMcp\LabMonitor\Sampler;
 use Cowprod\DevMcp\LabMonitor\HardwareSampler;
 use Cowprod\DevMcp\LabMonitor\Store;
 use Cowprod\DevMcp\LabMonitor\AlertMonitor;
+use Cowprod\DevMcp\LabMonitor\NetworkProbe;
 
 require dirname(__DIR__).'/vendor/autoload.php';
 require __DIR__.'/agent-lab-sampler.php';
@@ -21,6 +22,9 @@ try {
     if ($disk)
         file_put_contents($clock,(string)time(),LOCK_EX);
     AlertMonitor::evaluate($config);
+    $probe='/etc/devmcp-admin/lab-monitor-network.php';
+    if ($hardware && is_readable($probe))
+        NetworkProbe::collect($config,require $probe);
 } catch (Throwable $e) {
     fwrite(STDERR,'Lab Monitor collecte locale : '.get_class($e).PHP_EOL);
     exit(1);
