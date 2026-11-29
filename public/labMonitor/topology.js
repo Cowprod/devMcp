@@ -21,7 +21,7 @@
         observed:['#68e6cf','Appareil observé par ADB',[3,3]], traffic:['#c7a5ff','Collecte HTTPS',[5,5]],
         work:['#64dcff','Tâche devMCP',[8,5]],
     };
-    const defaultPrefs = {sites:true,details:true,activity:true,telemetry:true,alerts:true,order:'sites-first',density:'normal',
+    const defaultPrefs = {sites:true,details:true,activity:true,telemetry:true,alerts:true,health:true,machines:true,order:'sites-first',density:'normal',
         vm:true,peripherals:true,networks:true,metrics:true,offline:true,unmonitored:true,layer:'overview',zoom:100};
     const storageKey = 'devmcp.lab.layout.v2';
     let prefs = {...defaultPrefs};
@@ -32,10 +32,13 @@
     } catch {}
     const number = new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
     const clock = new Intl.DateTimeFormat('fr-FR',{dateStyle:'short',timeStyle:'medium'});
+    const compactScreen=window.matchMedia('(max-width: 690px)');
+    const shortClock=new Intl.DateTimeFormat('fr-FR',{timeStyle:'medium'});
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let data = JSON.parse(byId('topologyInitial').textContent);
     let selected = data.centre ?? data.nodes[0]?.id;
     let site = '', search = '';
+    let showDetails = false;
     let mapLinks = [];
     let geometry = [];
     let scene = null;
@@ -46,6 +49,16 @@
         el.className=cls;
         if (value!==undefined) el.textContent=value;
         return el;
+    }
+    function icon(name,cls='') {
+        const graphic=element('i','fa-solid fa-'+name+' '+cls);
+        graphic.setAttribute('aria-hidden','true');
+        return graphic;
+    }
+    function heading(title,graphic) {
+        const h=element('h2','lab-panel-title');
+        h.append(icon(graphic),document.createTextNode(title));
+        return h;
     }
     function date(value) {
         return value?Date.parse(value.includes('T')?value:value.replace(' ','T')+'Z'):NaN;
@@ -83,6 +96,25 @@
         return rx==null && tx==null?null:'↓ '+rate(rx)+' · ↑ '+rate(tx);
     }
     function percent(used,total) { return used==null||!total?null:100*used/total; }
+    function recent(item,key) {
+        const metric=item.machine?.metrics?.[key];
+        return metric && Date.now()-date(metric.at)<180000 && item.state==='En ligne'?metric.value:null;
+    }
+    function usedDisk(item) {
+        const free=recent(item,'disk_free'), total=recent(item,'disk_total');
+        return free==null||!total?null:100*(total-free)/total;
+    }
+    function gpuUsage(item) {
+        const host=item.machine?.host;
+        if (!host || Date.now()-date(host.at)>=180000) return null;
+        const values=host.facts.gpus.map(gpu=>gpu.usage).filter(value=>value!=null);
+        return values.length?Math.max(...values):null;
+    }
+    function temperature(item) {
+        const host=item.machine?.host;
+        const sensors=host?.facts.temperatures??[];
+        return host && Date.now()-date(host.at)<180000 && sensors.length?Math.max(...sensors.map(sensor=>sensor.celsius)):null;
+    }
     function selectItem(id) {
         selected=id;
         for (const [key,el] of elements) el.setAttribute('aria-pressed',String(key===id));
@@ -95,9 +127,12 @@
         const page=area.closest('.lab-topology'), layout=area.closest('.lab-layout');
         page.classList.toggle('compact',prefs.density==='compact');
         layout.classList.toggle('details-first',prefs.order==='details-first');
-        layout.classList.toggle('no-sites',!prefs.sites);
+        layout.classList.toggle('no-sites',!prefs.sites&&!prefs.health);
         layout.classList.toggle('no-side',!prefs.details&&!prefs.telemetry&&!prefs.alerts);
         byId('mapSitePanel').hidden=!prefs.sites;
+        byId('mapHealth').hidden=!prefs.health;
+        byId('mapHealth').parentElement.hidden=!prefs.sites&&!prefs.health;
+        byId('mapMachines').hidden=!prefs.machines;
         details.hidden=!prefs.details;
         byId('mapTelemetry').hidden=!prefs.telemetry;
         byId('mapAlerts').hidden=!prefs.alerts;
@@ -107,12 +142,13 @@
         area.style.width=prefs.zoom>100?prefs.zoom+'%':'100%';
         area.style.fontSize=Math.min(1.2,prefs.zoom/100)+'rem';
         page.classList.toggle('compact',prefs.density==='compact'||prefs.zoom<100);
-        for (const key of ['sites','details','activity','telemetry','alerts'])
+        for (const key of ['sites','details','activity','telemetry','alerts','health','machines'])
             dialog.querySelector(`[name=${key}]`).checked=prefs[key];
         for (const key of ['order','density'])
             dialog.querySelector(`[name=${key}]`).value=prefs[key];
         for (const key of ['vm','peripherals','networks','metrics','offline','unmonitored'])
             controls.elements[key].checked=prefs[key];
+        byId('mapLayerCompact').value=prefs.layer;
         for (const button of buttons)
             button.setAttribute('aria-pressed',String(button.dataset.layer===prefs.layer));
     }
@@ -180,7 +216,15 @@
         if (machine) links.append(anchor('Historique des mesures','/lab-monitor/?equipment='+encodeURIComponent(item.history)+'#historyTitle','btn btn-sm btn-secondary'));
         const related=element('div','d-flex flex-wrap gap-2 mb-2');
         for (const link of item.links) related.append(anchor(link.name,link.url,'btn btn-sm btn-dark'));
-        details.replaceChildren(element('h2','h5 mb-1',item.label),element('p','small lab-muted mb-1',item.kind),fields,related,links);
+        const title=element('div','lab-equipment-heading');
+        const name=element('div','');
+        name.append(element('h2','lab-panel-title mb-0',item.label),element('div','small lab-muted',item.kind));
+        title.append(icon(deviceIcon(item),'lab-equipment-icon'),name);
+        const technical=element('details','lab-details-expander');
+        technical.open=showDetails;
+        technical.addEventListener('toggle',()=>{if (technical.isConnected) showDetails=technical.open;});
+        technical.append(element('summary','small','Détails techniques'),fields,related);
+        details.replaceChildren(title,technical,links);
     }
 
     function card(item,children) {
@@ -192,24 +236,33 @@
         const title=element('span','lab-node-main');
         const dot=element('span','lab-dot'+ (['En ligne','Connecté ADB'].includes(current)?' live':current==='Hors ligne'?' offline':''));
         dot.setAttribute('aria-hidden','true');
-        title.append(dot,element('span','',item.label));
-        const info=[item.kind,current];
-        if (ip(item)) info.push(ip(item).address);
+        dot.title=current;
+        title.append(icon(deviceIcon(item),'lab-node-icon'),element('span','lab-node-label',item.label),dot);
+        button.append(title);
+        button.setAttribute('aria-label',item.label+' · '+item.kind+' · '+current);
+        if (ip(item)) button.append(element('span','lab-node-ip',ip(item).address));
         if (prefs.metrics && item.machine) {
-            const cpu=value(item,'cpu_percent'), ram=percent(value(item,'memory_used'),value(item,'memory_total'));
-            const gpu=item.machine.host?.facts.gpus?.find(card=>card.usage!=null||card.vram_total!=null);
-            const temperatures=item.machine.host?.facts.temperatures??[];
-            if (cpu!=null) info.push('CPU '+number.format(cpu)+' %');
-            if (ram!=null) info.push('RAM '+number.format(ram)+' %');
-            if (gpu?.usage!=null) info.push('GPU '+number.format(gpu.usage)+' %');
-            if (gpu?.vram_total!=null) info.push('VRAM '+gib(gpu.vram_used)+' / '+gib(gpu.vram_total));
-            if (temperatures.length) info.push(number.format(Math.max(...temperatures.map(t=>t.celsius)))+' °C');
-            if (network(item)) info.push(network(item));
-            if (item.machine.sample) info.push('Mesure '+time(item.machine.sample));
+            const chips=element('span','lab-chips');
+            const readings=[
+                ['CPU','microchip',recent(item,'cpu_percent'),'%','cpu'],
+                ['RAM','memory',percent(recent(item,'memory_used'),recent(item,'memory_total')),'%','ram'],
+                ['GPU','display',gpuUsage(item),'%','purple'],
+                ['Température','temperature-half',temperature(item),'°C','disk'],
+            ];
+            for (const [label,graphic,reading,unit,tone] of readings) {
+                if (reading==null) continue;
+                const chip=element('span','lab-chip tone-'+tone);
+                chip.title=label+' '+number.format(reading)+' '+unit;
+                chip.append(icon(graphic),document.createTextNode(number.format(Math.round(reading))+' '+unit));
+                chips.append(chip);
+            }
+            if (chips.childElementCount) button.append(chips);
         }
-        const job=data.jobs.find(job=>job.node===item.id&&running.has(job.state));
-        if (job) info.push(job.action);
-        button.append(title,element('span','d-block lab-small lab-muted',info.join(' · ')));
+        if (data.jobs.some(job=>job.node===item.id&&running.has(job.state))) {
+            const jobDot=icon('bolt','lab-running');
+            jobDot.title='Tâche en cours';
+            title.append(jobDot);
+        }
         button.addEventListener('click',()=>selectItem(item.id));
         wrapper.append(button);
         elements.set(item.id,button);
@@ -227,6 +280,18 @@
             wrapper.append(group);
         }
         return wrapper;
+    }
+
+    function deviceIcon(item) {
+        const type=kind(item);
+        if (/hyperviseur|serveur/.test(type)) return 'server';
+        if (/virtuelle|conteneur/.test(type)) return 'cube';
+        if (/tablette|téléphone/.test(type)) return 'mobile-screen-button';
+        if (/routeur|réseau|switch|wi-fi/.test(type)) return 'network-wired';
+        if (type==='nas') return 'hard-drive';
+        if (type.includes('imprimante')) return 'print';
+        if (type.includes('ordinateur')) return 'computer';
+        return 'microchip';
     }
 
     function filtered(item) {
@@ -250,8 +315,10 @@
         const activeSite=panel.contains(document.activeElement)?document.activeElement.dataset.site:undefined;
         panel.replaceChildren(...[{id:'',label:'Tous les sites'},...data.sites].map(group=>{
             const count=group.id?data.nodes.filter(item=>item.site===group.id).length:data.nodes.length;
-            const button=element('button','btn btn-sm btn-secondary lab-site-filter',group.label+' · '+count);
+            const button=element('button','lab-site-filter');
             button.type='button';
+            const label=element('span','lab-site-name',group.label);
+            button.append(icon(group.id==='unplaced'?'cloud':group.id?'building':'layer-group'),label,element('span','lab-site-count',count));
             button.dataset.site=group.id;
             button.setAttribute('aria-pressed',String(site===group.id));
             button.addEventListener('click',()=>{site=group.id;render();});
@@ -368,43 +435,154 @@
         }
     }
 
+    function devicesForSite() {
+        return site?data.nodes.filter(item=>item.site===site):data.nodes;
+    }
+
     function figures() {
-        const counts=Object.fromEntries(['En ligne','Hors ligne','Inconnu'].map(state=>[state,data.nodes.filter(item=>item.state===state).length]));
-        const adb=data.nodes.find(item=>item.id===data.centre)?.machine?.android;
-        const items=[
-            [data.nodes.length,'Équipements'],[counts['En ligne']+' / '+counts['Hors ligne']+' / '+counts.Inconnu,'En ligne / hors ligne / inconnus'],
-            [data.nodes.filter(item=>item.machine?.agent_live).length,'Agents disponibles'],
-            [data.alerts.length,'Alertes actives'],[data.jobs.filter(job=>active.has(job.state)).length,'Tâches actives'],
-            [adb?.fresh?adb.devices.filter(item=>item.state==='device').length:'—','Android connectés'],
+        const items=devicesForSite(), ids=new Set(items.map(item=>item.id));
+        const adb=items.find(item=>item.id===data.centre)?.machine?.android;
+        const tiles=[
+            ['desktop','Équipements',items.length,'cpu'],['server','Hyperviseurs',items.filter(item=>kind(item).includes('hyperviseur')).length,'purple'],
+            ['cube','VM / conteneurs',items.filter(item=>/virtuelle|conteneur/.test(kind(item))).length,'ram'],
+            ['mobile-screen-button','Android ADB',site?items.filter(item=>item.adbLive).length:
+                adb?.fresh?adb.devices.filter(item=>item.state==='device').length:'—','teal'],
+            ['triangle-exclamation','Alertes',data.alerts.filter(alert=>!site||ids.has(alert.node)).length,'red'],
+            ['bolt','Tâches actives',data.jobs.filter(job=>active.has(job.state)&&(!site||ids.has(job.node))).length,'disk'],
         ];
-        byId('mapSummary').replaceChildren(...items.map(([count,label])=>{
-            const panel=element('div','lab-panel');panel.append(element('strong','',count),element('span','',label));return panel;
+        byId('mapSummary').replaceChildren(...tiles.map(([graphic,label,count,tone])=>{
+            const panel=element('div','lab-kpi tone-'+tone), text=element('div','');
+            text.append(element('strong','lab-kpi-number',count),element('span','lab-kpi-label',label));
+            panel.append(icon(graphic,'lab-kpi-icon'),text);
+            return panel;
         }));
     }
 
-    function telemetry() {
-        const panel=byId('mapTelemetry');
-        const fresh=data.nodes.filter(item=>item.machine?.sample && Date.now()-date(item.machine.sample)<180000);
-        function mean(values) {
-            const valid=values.filter(v=>v!=null);
-            return valid.length?number.format(valid.reduce((sum,v)=>sum+v,0)/valid.length)+' % · '+valid.length+' machines':'—';
-        }
-        const list=element('dl','mb-0');
-        const measured=fresh.filter(item=>network(item));
-        const rows=[
-            ['CPU',mean(fresh.map(item=>value(item,'cpu_percent')))],
-            ['RAM',mean(fresh.map(item=>percent(value(item,'memory_used'),value(item,'memory_total'))))],
-            ['Disque racine',mean(fresh.map(item=>{
-                const free=value(item,'disk_free'),total=value(item,'disk_total');
-                return free==null||total==null?null:percent(total-free,total);
-            }))],
-            ['Débits cumulés des VM mesurées',measured.length?
-                '↓ '+rate(measured.reduce((s,item)=>s+(value(item,'network_rx_bytes_second')??0),0))
-                +' · ↑ '+rate(measured.reduce((s,item)=>s+(value(item,'network_tx_bytes_second')??0),0))
-                +' · '+measured.length+' VM':'—'],
+    function renderHealth() {
+        const items=devicesForSite(), count=items.length;
+        const buckets=[
+            ['En ligne / ADB','#4ade9b',['En ligne','Connecté ADB']],
+            ['Hors ligne','#fb7185',['Hors ligne']],
+            ['En maintenance','#fbbf61',['En maintenance']],
+            ['Inconnus','#8296c0',['Inconnu']],
         ];
-        for (const [label,v] of rows) list.append(element('dt','small lab-muted',label),element('dd','small',v));
-        panel.replaceChildren(element('h2','h5','Télémétrie'),list);
+        const legend=element('ul','lab-health-legend');
+        let offset=0;
+        const arcs=[];
+        const states=items.map(item=>item.adbLive?'Connecté ADB':item.state);
+        const slices=buckets.map(([label,color,statuses])=>[label,color,states.filter(state=>statuses.includes(state)).length]);
+        slices.push(['Non supervisés / autres','#405575',count-slices.reduce((sum,slice)=>sum+slice[2],0)]);
+        for (const [label,color,matching] of slices) {
+            const item=element('li','');
+            const dot=element('span','lab-health-dot');
+            dot.style.backgroundColor=color;
+            item.append(dot,element('span','',label),element('strong','',matching));
+            legend.append(item);
+            if (count && matching) {
+                const next=offset+100*matching/count;
+                arcs.push(color+' '+offset+'% '+next+'%');
+                offset=next;
+            }
+        }
+        const ring=element('div','lab-health-ring'), center=element('span','lab-ring-center');
+        ring.setAttribute('aria-hidden','true');
+        ring.style.setProperty('--ring-fill',arcs.length?'conic-gradient('+arcs.join(',')+')':'var(--track)');
+        center.append(element('strong','',count),element('span','','Total'));
+        ring.append(center);
+        const wrap=element('div','lab-health-content');
+        wrap.append(ring,legend);
+        byId('mapHealth').replaceChildren(heading('État des équipements','chart-pie'),wrap);
+    }
+
+    function gauge(label,graphic,reading,count,tone) {
+        const block=element('div','lab-gauge tone-'+tone);
+        const dial=element('div','lab-gauge-dial');
+        const displayed=reading==null?'—':number.format(reading)+' %';
+        if (reading!==null) {
+            dial.style.setProperty('--fill',Math.max(0,Math.min(100,reading))+'%');
+            dial.setAttribute('role','meter');
+            dial.setAttribute('aria-label',label);
+            dial.setAttribute('aria-valuemin','0');
+            dial.setAttribute('aria-valuemax','100');
+            dial.setAttribute('aria-valuenow',String(Math.round(reading)));
+        } else dial.title='Mesure indisponible';
+        dial.append(element('strong','lab-ring-center',displayed));
+        const caption=element('div','lab-gauge-label');
+        caption.append(icon(graphic),document.createTextNode(label));
+        block.append(dial,caption,element('small','lab-muted',count?count+' mesurées':'—'));
+        return block;
+    }
+
+    function telemetry() {
+        const panel=byId('mapTelemetry'), items=devicesForSite();
+        const gauges=element('div','lab-gauges');
+        for (const [label,graphic,measure,tone] of [
+            ['CPU','microchip',item=>recent(item,'cpu_percent'),'cpu'],
+            ['RAM','memory',item=>percent(recent(item,'memory_used'),recent(item,'memory_total')),'ram'],
+            ['Disque','hard-drive',usedDisk,'disk'],
+        ]) {
+            const values=items.map(measure).filter(v=>v!=null);
+            const mean=values.length?values.reduce((sum,v)=>sum+v,0)/values.length:null;
+            gauges.append(gauge(label,graphic,mean,values.length,tone));
+        }
+        const measured=items.filter(item=>recent(item,'network_rx_bytes_second')!=null || recent(item,'network_tx_bytes_second')!=null);
+        const network=element('div','lab-network');
+        const caption=element('div','lab-network-label');
+        caption.append(icon('network-wired'),document.createTextNode(' Débit des VM'),element('small','lab-muted',measured.length?' · '+measured.length+' VM':''));
+        network.append(caption);
+        for (const [direction,key,tone] of [['arrow-down','network_rx_bytes_second','cpu'],['arrow-up','network_tx_bytes_second','purple']]) {
+            const sample=measured.map(item=>recent(item,key)).filter(v=>v!=null);
+            const flow=element('span','lab-rate tone-'+tone);
+            flow.title=direction==='arrow-down'?'Débit entrant':'Débit sortant';
+            flow.append(icon(direction),element('strong','',sample.length?rate(sample.reduce((sum,v)=>sum+v,0)):'—'));
+            network.append(flow);
+        }
+        const title=heading('Télémétrie','gauge-high');
+        title.title='Moyennes des équipements ayant une mesure récente';
+        panel.replaceChildren(title,gauges,network);
+    }
+
+    function renderMachines() {
+        const panel=byId('mapMachines');
+        const items=devicesForSite().filter(item=>item.machine);
+        const table=element('table','lab-metrics-table');
+        const head=element('thead',''), headers=element('tr','');
+        for (const label of ['Machine','CPU','RAM','Disque','Temp.']) headers.append(element('th','',label));
+        head.append(headers);
+        const body=element('tbody','');
+        for (const item of items) {
+            const row=element('tr','');
+            const nameCell=element('td',''), pick=element('button','lab-machine-link');
+            pick.type='button';
+            const dot=element('span','lab-health-dot '+(item.state==='En ligne'?'is-online':item.state==='Hors ligne'?'is-offline':''));
+            dot.title=item.state;
+            pick.append(dot,element('span','',item.label));
+            pick.addEventListener('click',()=>{selectItem(item.id); if(prefs.details) details.scrollIntoView({block:'nearest'});});
+            nameCell.append(pick);
+            row.append(nameCell);
+            for (const [reading,tone] of [
+                [recent(item,'cpu_percent'),'cpu'],
+                [percent(recent(item,'memory_used'),recent(item,'memory_total')),'ram'],
+                [usedDisk(item),'disk'],
+            ]) {
+                const cell=element('td','');
+                if (reading==null) cell.textContent='—';
+                else {
+                    const meter=element('meter','lab-meter tone-'+tone);
+                    meter.min=0;meter.max=100;meter.value=reading;
+                    meter.setAttribute('aria-label',item.label+' '+{cpu:'CPU',ram:'RAM',disk:'Disque'}[tone]);
+                    cell.append(meter,element('span','',number.format(Math.round(reading))+' %'));
+                }
+                row.append(cell);
+            }
+            const temp=temperature(item);
+            row.append(element('td','',temp==null?'—':number.format(temp)+' °C'));
+            body.append(row);
+        }
+        table.append(head,body);
+        const container=element('div','table-responsive');
+        container.append(table);
+        panel.replaceChildren(heading('Machines','server'),items.length?container:element('p','small lab-muted mb-0','Aucune machine supervisée.'));
     }
 
     function renderJournal() {
@@ -442,19 +620,27 @@
 
     function renderAlerts() {
         const panel=byId('mapAlerts');
-        panel.replaceChildren(element('h2','h5','Alertes actives'));
+        panel.replaceChildren(heading('Alertes','triangle-exclamation'));
         for (const alert of data.alerts) {
             const entry=element('p','small mb-2');
             entry.append(element('strong','',labelFor(alert.node)??'Équipement'),element('span','d-block',
                 alert.label+(alert.value==null?'':' · '+number.format(alert.value)+' '+alert.unit)));
             panel.append(entry);
         }
-        if (!data.alerts.length) panel.append(element('p','small lab-muted mb-0','Aucune alerte ouverte.'));
+        if (!data.alerts.length) {
+            const empty=element('p','lab-alert-ok mb-0');
+            empty.append(icon('circle-check'),document.createTextNode('Aucune alerte active'));
+            panel.append(empty);
+        }
     }
 
     function render() {
-        byId('mapUpdated').textContent='Actualisé '+time(data.refreshed);
-        renderSites();figures();renderMap();renderDetails();telemetry();renderAlerts();renderJournal();
+        const stamp=byId('mapUpdated');
+        stamp.dateTime=data.refreshed;
+        stamp.title=time(data.refreshed);
+        const at=date(data.refreshed);
+        stamp.textContent=Number.isFinite(at)?shortClock.format(at):'—';
+        renderSites();figures();renderHealth();renderMap();renderDetails();telemetry();renderAlerts();renderMachines();renderJournal();
     }
     function updatePrefs() { save();applyPrefs();render(); }
     byId('mapConfigure').addEventListener('click',()=>dialog.showModal());
@@ -485,11 +671,16 @@
     setInterval(()=>{if (!document.hidden && !motion.matches && geometry.some(link=>link.edge.animated)) paintEdges(performance.now());},100);
     applyPrefs();
     render();
+    byId('mapLayerCompact').addEventListener('change',event=>{prefs.layer=event.target.value;updatePrefs();});
+    const adaptLegend=()=>{byId('mapLegendBox').open=!compactScreen.matches;};
+    compactScreen.addEventListener('change',adaptLegend);
+    adaptLegend();
     const stream=new EventSource('/lab-monitor/topology/stream');
     stream.onmessage=event=>{
         data=JSON.parse(event.data);
-        byId('mapLive').textContent='Direct connecté';
+        byId('mapLive').textContent='En direct';
+        byId('mapLive').classList.add('online');
         render();
     };
-    stream.onerror=()=>{byId('mapLive').textContent='Reconnexion au direct…';};
+    stream.onerror=()=>{byId('mapLive').textContent='Reconnexion…';byId('mapLive').classList.remove('online');};
 })();

@@ -6,9 +6,9 @@
     <title>Lab Monitor · devMCP</title>
     <link rel="stylesheet" href="/lab-monitor/assets/bootstrap/css/bootstrap.min.css">
     <link rel="stylesheet" href="/lab-monitor/assets/fontawesome/css/all.min.css">
-    <?php if (isset($initial)): ?><link rel="stylesheet" href="/lab-monitor/topology.css"><?php endif; ?>
+    <?php if (isset($initial)): ?><link rel="stylesheet" href="/lab-monitor/topology.css?v=<?= filemtime(__DIR__.'/topology.css') ?>"><?php endif; ?>
 </head>
-<body>
+<body<?= isset($initial)?' class="lab-dashboard-page"':'' ?>>
 <nav class="navbar border-bottom"><div class="container">
     <a class="navbar-brand" href="/"><i class="fa-solid fa-server me-2"></i>devMCP</a>
     <div class="d-flex flex-wrap gap-3">
