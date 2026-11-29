@@ -30,7 +30,7 @@ final class AdminSession
             && is_int($session['admin_last_seen']??null)
             && $session['admin_last_seen']<=$now && $session['admin_last_seen']>$now-43200;
     }
-    public function requireLogin(): string
+    public function requireLogin(string $loginAction='/?login=1', string $returnTo='/', bool $api=false): string
     {
         if(($_SERVER['HTTPS']??'')!=='on'){http_response_code(403);exit('HTTPS requis');}
         $credentials=$this->credentials();
@@ -52,19 +52,20 @@ final class AdminSession
             }else{
                 session_regenerate_id(true);
                 $_SESSION=['admin_user'=>$credentials['username'],'admin_version'=>$credentials['version'],'admin_last_seen'=>time(),'csrf'=>bin2hex(random_bytes(32))];
-                header('Location: /',true,303);exit;
+                header('Location: '.$returnTo,true,303);exit;
             }
         }
         if($error===''&&self::validSession($_SESSION,$credentials,time())){$_SESSION['admin_last_seen']=time();return $_SESSION['admin_user'];}
         unset($_SESSION['admin_user'],$_SESSION['admin_version'],$_SESSION['admin_last_seen']);
-        $isApi=isset($_GET['adb_image'])||isset($_GET['adb_log'])||isset($_GET['adb_status'])||isset($_GET['project_service_api']);
+        $isApi=$api||isset($_GET['adb_image'])||isset($_GET['adb_log'])||isset($_GET['adb_status'])||isset($_GET['project_service_api']);
         if($isApi){http_response_code(401);header('Content-Type: application/json; charset=utf-8');echo '{"error":"Connexion requise"}';exit;}
         header('Content-Type: text/html; charset=utf-8');
         $escape=static fn($s)=>htmlspecialchars($s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         echo '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connexion — devMcp</title><style>';
         echo ':root{color-scheme:dark;font-family:system-ui,sans-serif}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(130deg,#4e8ba8,#5c5486);color:#fff;padding:24px}main{width:100%;max-width:420px;padding:32px;background:#ffffff18;border:1px solid #ffffff35;border-radius:20px;box-shadow:0 16px 50px #15223835}h1{margin:0;font-size:30px}p{line-height:1.5}label{display:block;margin:20px 0 7px}input{width:100%;padding:13px;border:1px solid #ffffff55;border-radius:9px;font:inherit;background:#14233b80;color:#fff}input:focus{outline:2px solid #8cf0cf;outline-offset:2px}button{width:100%;padding:13px;margin-top:24px;border:0;border-radius:9px;background:#39cda4;color:#082a27;font:inherit;font-weight:650;cursor:pointer}.error{background:#642a3e;padding:12px;border-radius:8px}small{opacity:.8}</style></head><body><main><h1>devMcp</h1><p>Connecte-toi à l’administration de ton lab.</p>';
         if($error!=='')echo '<p class="error" role="alert">'.$escape($error).'</p>';
-        echo '<form method="post" action="/?login=1"><input type="hidden" name="csrf" value="'.$escape($_SESSION['csrf']).'"><label for="username">Identifiant</label><input id="username" name="username" autocomplete="username" required autofocus><label for="password">Mot de passe</label><input id="password" name="password" type="password" autocomplete="current-password" required><button type="submit">Se connecter</button></form><p><small>Administration devMcp</small></p></main></body></html>';
+        $returnField=$returnTo==='/'?'':'<input type="hidden" name="return_to" value="'.$escape($returnTo).'">';
+        echo '<form method="post" action="'.$escape($loginAction).'">'.$returnField.'<input type="hidden" name="csrf" value="'.$escape($_SESSION['csrf']).'"><label for="username">Identifiant</label><input id="username" name="username" autocomplete="username" required autofocus><label for="password">Mot de passe</label><input id="password" name="password" type="password" autocomplete="current-password" required><button type="submit">Se connecter</button></form><p><small>Administration devMcp</small></p></main></body></html>';
         exit;
     }
 }

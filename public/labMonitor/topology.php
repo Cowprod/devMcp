@@ -1,12 +1,14 @@
 <?php
 declare(strict_types=1);
 
+$bLabAllowZtRead=true;
+$bLabStream=explode('?',$_SERVER['REQUEST_URI']??'',2)[0]==='/lab-monitor/topology/stream';
 require __DIR__.'/secure.php';
 
 use Cowprod\DevMcp\LabMonitor\Topology;
 
 $tokens=[];
-if (($_SERVER['REQUEST_URI']??'')==='/lab-monitor/topology/stream') {
+if ($bLabStream) {
     header('Content-Type: text/event-stream; charset=utf-8');
     header('X-Accel-Buffering: no');
     while (ob_get_level()>0)
