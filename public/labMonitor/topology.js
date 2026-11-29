@@ -163,8 +163,7 @@
     }
 
     function labelFor(id) { return data.nodes.find(item=>item.id===id)?.label; }
-    function deviceGauges(item) {
-        const block=element('div','lab-gauges lab-device-gauges');
+    function deviceReadings(item) {
         const metrics=item.machine?.metrics??{};
         const battery=metrics.battery_percent??(item.adb?.battery==null?null:{value:item.adb.battery,at:item.adb.at});
         function pair(numerator,denominator,used=true) {
@@ -174,14 +173,23 @@
             return {value:used?value:100-value,
                 at:date(numerator.at)<date(denominator.at)?numerator.at:denominator.at};
         }
-        for (const [label,graphic,reading,tone] of [
+        return [
             ['Batterie','battery-half',battery,'teal'],
             ['Stockage utilisé','hard-drive',pair(metrics.disk_free,metrics.disk_total,false),'disk'],
             ['RAM utilisée','memory',pair(metrics.memory_used,metrics.memory_total),'ram'],
-        ]) {
-            if (!reading || !Number.isFinite(reading.value)) continue;
+        ].filter(([, , reading])=>Number.isFinite(reading?.value));
+    }
+
+    function staleDeviceReading(at) {
+        const timestamp=date(at);
+        return !Number.isFinite(timestamp) || date(data.refreshed)-timestamp>=180000;
+    }
+
+    function deviceGauges(item) {
+        const block=element('div','lab-gauges lab-device-gauges');
+        for (const [label,graphic,reading,tone] of deviceReadings(item)) {
             const at=date(reading.at);
-            const stale=!Number.isFinite(at) || date(data.refreshed)-at>=180000;
+            const stale=staleDeviceReading(reading.at);
             const card=gauge(label,graphic,reading.value,0,tone,'%',stale?'Dernier relevé':'Relevé récent');
             if (Number.isFinite(at)) {
                 card.title='Mesuré le '+time(reading.at);
@@ -305,23 +313,33 @@
         button.append(title);
         button.setAttribute('aria-label',item.label+' · '+item.kind+' · '+current);
         if (ip(item)) button.append(element('span','lab-node-ip',ip(item).address));
-        if (prefs.metrics && item.machine) {
+        if (prefs.metrics && (item.machine || item.adb)) {
             const chips=element('span','lab-chips');
-            const readings=[
-                ['CPU','microchip',recent(item,'cpu_percent'),'%','cpu'],
-                ['RAM','memory',percent(recent(item,'memory_used'),recent(item,'memory_total')),'%','ram'],
-                ['Batterie','battery-half',recent(item,'battery_percent'),'%','teal'],
-                ['GPU','display',gpuUsage(item),'%','purple'],
-                ['Température','temperature-half',temperature(item),'°C','disk'],
-            ];
-            for (const [label,graphic,reading,unit,tone] of readings) {
+            const hasDeviceReadings=item.deviceReporting||item.adb;
+            const readings=hasDeviceReadings
+                ? deviceReadings(item).map(([label,graphic,reading,tone])=>[label,graphic,reading.value,'%',tone,reading.at])
+                : [
+                    ['CPU','microchip',recent(item,'cpu_percent'),'%','cpu'],
+                    ['RAM','memory',percent(recent(item,'memory_used'),recent(item,'memory_total')),'%','ram'],
+                    ['GPU','display',gpuUsage(item),'%','purple'],
+                    ['Température','temperature-half',temperature(item),'°C','disk'],
+                ];
+            const descriptions=[];
+            for (const [label,graphic,reading,unit,tone,at] of readings) {
                 if (reading==null) continue;
-                const chip=element('span','lab-chip tone-'+tone);
-                chip.title=label+' '+number.format(reading)+' '+unit;
+                const stale=hasDeviceReadings && staleDeviceReading(at);
+                const chip=element('span','lab-chip tone-'+tone+(stale?' lab-chip-stale':''));
+                chip.title=label+' '+number.format(reading)+' '+unit
+                    +(hasDeviceReadings&&Number.isFinite(date(at))?' · Relevé du '+time(at):'');
+                descriptions.push(chip.title);
                 chip.append(icon(graphic),document.createTextNode(number.format(Math.round(reading))+' '+unit));
+                if (stale) chip.append(icon('clock'));
                 chips.append(chip);
             }
-            if (chips.childElementCount) button.append(chips);
+            if (chips.childElementCount) {
+                button.append(chips);
+                if (hasDeviceReadings) button.setAttribute('aria-description',descriptions.join(' · '));
+            }
         }
         if (data.jobs.some(job=>job.node===item.id&&running.has(job.state))) {
             const jobDot=icon('bolt','lab-running');
