@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 use Cowprod\DevMcp\LabMonitor\DeviceTelemetry;
+use Cowprod\DevMcp\LabMonitor\DeviceEnrollment;
+use Cowprod\DevMcp\LabMonitor\Store;
 
 require dirname(__DIR__,2).'/vendor/autoload.php';
 header('Content-Type: application/json; charset=utf-8');
@@ -21,7 +23,10 @@ if (strtolower(trim(explode(';',$_SERVER['CONTENT_TYPE']??'')[0]))!=='applicatio
 if (!preg_match('/^Bearer ([a-f0-9]{64})$/D',$_SERVER['HTTP_AUTHORIZATION']??'',$match))
     fail(401,'invalid_device_credentials');
 try {
-    $id=DeviceTelemetry::equipment(DeviceTelemetry::bindings(),$_SERVER['HTTP_X_DEVMCP_DEVICE']??'',$match[1]);
+    $config=require '/etc/devmcp-admin/lab-monitor.php';
+    $device=$_SERVER['HTTP_X_DEVMCP_DEVICE']??'';
+    $id=DeviceTelemetry::equipment(DeviceTelemetry::bindings(),$device,$match[1])
+        ?? DeviceEnrollment::authenticate(Store::connect($config,'business_read'),$device,$match[1]);
     if ($id===null)
         fail(401,'invalid_device_credentials');
     $body=file_get_contents('php://input',false,null,0,32769);
@@ -30,7 +35,6 @@ try {
     $payload=json_decode($body,true,8,JSON_THROW_ON_ERROR);
     if (!is_array($payload))
         throw new InvalidArgumentException('Lot invalide');
-    $config=require '/etc/devmcp-admin/lab-monitor.php';
     $count=DeviceTelemetry::ingest($config,$id,$payload);
     echo json_encode(['protocol_version'=>1,'ok'=>true,'accepted'=>$count],JSON_THROW_ON_ERROR);
 } catch (InvalidArgumentException|JsonException) {

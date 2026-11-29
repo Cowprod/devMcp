@@ -30,6 +30,7 @@ try {
         $business->exec(file_get_contents($migrations.'008_alert_catalogue.sql'));
         $business->exec(file_get_contents($migrations.'009_interface_counters.sql'));
         $business->exec(file_get_contents($migrations.'010_brands.sql'));
+        $business->exec(file_get_contents($migrations.'011_device_enrollment.sql'));
     } finally {
         $business->query("SELECT RELEASE_LOCK('devmcp.lab-monitor.ddl')");
     }

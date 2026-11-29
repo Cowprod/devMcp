@@ -97,6 +97,7 @@ if [ ! -f /etc/devmcp-admin/lab-monitor-history.php ]; then
     mv -T "$key_file" /etc/devmcp-admin/lab-monitor-history.php
 fi
 
+bash "$source_root/deploy/lab-monitor/ensure-enrollment-key.sh"
 runuser -u www-data -- php "$release/bin/devmcp-lab-sample"
 ln -s "$release" "$pilot/.current.$$"
 mv -Tf "$pilot/.current.$$" "$pilot/current"

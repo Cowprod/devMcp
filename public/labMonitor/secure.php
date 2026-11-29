@@ -17,7 +17,7 @@ if (($bLabAllowZtRead??false)===true) {
     $bLabReadOnly=is_array($aLabNetwork) && Access::zeroTierRead($_SERVER,$aLabNetwork);
 }
 if (!$bLabReadOnly) {
-    $bLabApi=($_SERVER['REQUEST_METHOD']==='POST') || ($bLabStream??false) || ($bLabFragment??false);
+    $bLabApi=(($_SERVER['REQUEST_METHOD']==='POST') && !($bLabHtmlPost??false)) || ($bLabStream??false) || ($bLabFragment??false);
     $sLabReturn=Access::returnTo($_SERVER['REQUEST_URI']??null);
     $sLabActor=(new AdminSession('/etc/devmcp-admin/web-auth.php','/var/lib/devmcp-admin-auth'))
         ->requireLogin('/lab-monitor/login',$sLabReturn,$bLabApi);

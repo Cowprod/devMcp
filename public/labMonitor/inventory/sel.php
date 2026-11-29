@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Cowprod\DevMcp\LabMonitor\Inventory;
+use Cowprod\DevMcp\LabMonitor\DeviceTelemetry;
 
 if (!isset($aLabSelect)) {
     $bLabFragment=true;
@@ -28,6 +29,14 @@ if (!isset($aLabSelect)) {
     $modal=($options['context']??null)==='modal';
     $scope=$modal?['context'=>'modal']:[];
     $defaults=[];
+    if ($section==='equipment' && ($options['context']??null)==='enrollment') {
+        $scope['context']='enrollment';
+        $where.=" AND EQU_BL_ACTIVE=1 AND EQU_CH_MACHINE_ID IS NULL AND EQU_CH_LOCALKEY IS NULL
+            AND NOT EXISTS (SELECT 1 FROM T_DEVICEENROLLMENT WHERE DER_N_CURRENT_EQU_ID=EQU_N_ID)";
+        $legacy=array_map('intval',array_column(DeviceTelemetry::bindings(),'equipment'));
+        if ($legacy!==[])
+            $where.=' AND EQU_N_ID NOT IN ('.implode(',',array_map('prepNum2Update',$legacy)).')';
+    }
     if ($section==='equipment' && isset($options['plan'])) {
         try {
             $plan=Inventory::id($options['plan'],'plan',$key);

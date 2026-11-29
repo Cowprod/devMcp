@@ -35,6 +35,10 @@ require __DIR__.'/top.php';
         <div class="d-flex flex-wrap align-items-center gap-2">
             <p id="mapLive" class="lab-live mb-0" role="status">Connexion…</p>
             <time id="mapUpdated" class="small lab-muted"></time>
+            <a href="/lab-monitor/device-enrollments" class="btn btn-secondary btn-sm">
+                <i class="fa-solid fa-mobile-screen-button me-1" aria-hidden="true"></i> Appareils
+                <span id="pendingDevices" class="badge bg-warning text-dark" hidden></span>
+            </a>
             <button id="mapConfigure" type="button" class="btn btn-secondary btn-sm"><i class="fa-solid fa-sliders me-2"></i>Disposition</button>
         </div>
     </div>

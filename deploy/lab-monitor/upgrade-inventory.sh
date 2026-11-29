@@ -17,6 +17,9 @@ gzip -t "$backup/inventory.sql.gz"
 if mariadb -NB -e "SHOW TABLES LIKE 'T_BRAND'" devmcp_distributed | grep -qx T_BRAND; then
     mariadb-dump --single-transaction --quick devmcp_distributed T_BRAND | gzip -c > "$backup/brands.sql.gz"
 fi
+if mariadb -NB -e "SHOW TABLES LIKE 'T_DEVICEENROLLMENT'" devmcp_distributed | grep -qx T_DEVICEENROLLMENT; then
+    mariadb-dump --single-transaction --quick devmcp_distributed T_DEVICEENROLLMENT | gzip -c > "$backup/device-enrollment.sql.gz"
+fi
 
 stage=$(mktemp -d "$pilot/release.XXXXXXXX")
 chmod 0755 "$stage"
@@ -32,6 +35,8 @@ mariadb devmcp_distributed < "$stage/database/lab-monitor/008_alert_catalogue.sq
 mariadb devmcp_distributed < "$stage/database/lab-monitor/009_interface_counters.sql"
 mariadb devmcp_distributed < "$stage/database/lab-monitor/010_brands.sql"
 php "$stage/bin/migrate-lab-brands"
+mariadb devmcp_distributed < "$stage/database/lab-monitor/011_device_enrollment.sql"
+bash "$source_root/deploy/lab-monitor/ensure-enrollment-key.sh"
 if test -n "$import"; then php "$stage/bin/import-lab-inventory" "$import"; fi
 runuser -u www-data -- php -r '
 require $argv[1]."/vendor/autoload.php";

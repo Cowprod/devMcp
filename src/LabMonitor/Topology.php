@@ -170,7 +170,7 @@ final class Topology
         }
         $nodeFor=static fn(?int $id): ?string=>$slug('equipment',$id);
         return ['sites'=>$mapSites,'zones'=>$mapZones,'nodes'=>$nodes,'relations'=>$relations,'centre'=>$centre,
-            'jobs'=>$jobs,'traffic'=>$traffic,
+            'jobs'=>$jobs,'traffic'=>$traffic,'pendingDevices'=>DeviceEnrollment::pendingCount($business),
             'events'=>Activity::snapshot($business,$db,$nodeFor),'alerts'=>AlertMonitor::snapshot($db,$nodeFor),
             'refreshed'=>gmdate('c')];
     }

@@ -692,6 +692,9 @@
     }
 
     function render() {
+        const pending=byId('pendingDevices');
+        pending.hidden=!data.pendingDevices;
+        pending.textContent=data.pendingDevices+' en attente';
         const stamp=byId('mapUpdated');
         stamp.dateTime=data.refreshed;
         stamp.title=time(data.refreshed);

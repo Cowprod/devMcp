@@ -1,8 +1,8 @@
-# Brief devMCP · Application de télémétrie pour tablettes Android
+# Brief devMCP · Connexion et télémétrie des appareils
 
 ## Objectif
 
-Développer une application Android qui relève l’état d’une tablette et l’envoie à sa fiche existante dans Lab Monitor. Elle doit continuer à collecter sans réseau, reprendre les envois après reconnexion et afficher l’heure du dernier envoi accepté.
+Développer une application Android ou iOS qui relève l’état d’une tablette et l’envoie à sa fiche existante dans Lab Monitor. Elle doit continuer à collecter sans réseau, reprendre les envois après reconnexion et afficher l’heure du dernier envoi accepté.
 
 **Lot 1, utilisable avec le serveur actuel** — IP de la tablette, inventaire Android, batterie, charge, température de la batterie, écran, RAM, stockage interne, état Wi-Fi et uptime.
 
@@ -15,8 +15,11 @@ sequenceDiagram
     participant A as Administrateur devMCP
     participant T as Tablette
     participant S as TouchDeck
-    A->>S: Associe une installation à une fiche équipement existante
-    A->>T: Fournit URL, CA et identifiants de cette installation
+    T->>S: POST enrollment action=request
+    S-->>T: 202 pending, code de rapprochement
+    A->>S: Dashboard Appareils · vérifier le code et approuver
+    T->>S: POST enrollment action=poll
+    S-->>T: 200 approved, identifiant et jeton de télémétrie
     T->>T: Relève les mesures, horodate et met en file
     T->>S: POST du lot et de l’inventaire au premier envoi
     S-->>T: 200 avec le nombre de relevés acceptés
@@ -26,15 +29,50 @@ sequenceDiagram
     S-->>T: 200, les mesures identiques sont dédupliquées
 ```
 
-## Raccordement et en-têtes
+## 1. Connexion automatique avec approbation
 
-Renseigner l’URL HTTPS de TouchDeck joignable via ZeroTier et configurer la confiance TLS avec l’AC du Lab. Un administrateur associe une installation à une tablette déjà présente dans l’inventaire. L’application reçoit un identifiant aléatoire de 32 caractères hexadécimaux minuscules et un jeton distinct de 64 caractères hexadécimaux minuscules. Conserver le jeton chiffré avec une clé Android Keystore. [Configuration TLS Android](https://developer.android.com/privacy-and-security/security-config) · [Android Keystore](https://developer.android.com/privacy-and-security/keystore)
+Préremplir l’URL privée de TouchDeck dans la configuration de l’app du Lab. Le réseau ZeroTier doit être joignable et l’app doit valider TLS avec l’AC du Lab. Garder le réglage de l’URL modifiable si nécessaire.
+
+Au premier lancement, l’app génère et conserve un identifiant aléatoire de **32 caractères hexadécimaux minuscules** et une preuve aléatoire de **64 caractères hexadécimaux minuscules**. Ces deux valeurs sont produites par un générateur cryptographique. Conserver la preuve et, après approbation, le jeton dans le stockage sécurisé de la plateforme. [Android Keystore](https://developer.android.com/privacy-and-security/keystore)
+
+```http
+POST /v1/device/lab-monitor/enrollment HTTP/1.1
+Content-Type: application/json
+X-DevMCP-Device: <identifiant-aléatoire>
+Authorization: Bearer <preuve-aléatoire>
+```
+
+```json
+{
+  "protocol_version": 1,
+  "action": "request",
+  "label": "iPhone de test",
+  "platform": "ios",
+  "model": "iPhone"
+}
+```
+
+`platform` vaut `ios` ou `android`. `label` est obligatoire et `model` facultatif. TouchDeck répond `202` avec `{"protocol_version":1,"ok":true,"status":"pending","code":"A1B2C3","poll_after_seconds":5}`. Afficher **En attente d’approbation** et le code retourné. Le code affiché sert au rapprochement visuel côté Dashboard.
+
+Dans **Lab Monitor → Appareils**, ouvrir la demande, comparer le code, choisir la fiche de l’appareil et cliquer **Approuver**. Une demande expire après 30 minutes. Le bouton de paramétrage de la liste permet de créer une fiche si nécessaire.
+
+L’app interroge ensuite la même URL avec les mêmes en-têtes. Respecter `poll_after_seconds` et ne lancer qu’un poll à la fois.
+
+```json
+{"protocol_version":1,"action":"poll"}
+```
+
+- `202 pending` laisse l’app en attente.
+- `200 approved` renvoie `device_id` et `token` en plus de `protocol_version`, `ok` et `status`. Enregistrer ces deux valeurs avant de démarrer les envois. Un poll répété avec la même preuve récupère les mêmes identifiants pendant 24 heures après approbation.
+- `200 denied`, `expired` ou `revoked` arrête l’attente et propose de refaire une demande avec un nouvel identifiant et une nouvelle preuve. En cas de coupure réseau pendant l’attente, reprendre avec les valeurs déjà stockées.
+
+## 2. Envoi des mesures après approbation
 
 ```http
 POST /v1/device/lab-monitor HTTP/1.1
 Content-Type: application/json
-X-DevMCP-Device: <identifiant-installation>
-Authorization: Bearer <jeton-installation>
+X-DevMCP-Device: <device_id-renvoyé>
+Authorization: Bearer <token-renvoyé>
 ```
 
 L’identité de la tablette vient de ce rattachement. Une adresse IP peut changer à n’importe quel moment. Le corps JSON ne contient ni identifiant SQL, ni IMEI, ni numéro de série, ni SSID. Le fabricant relevé enrichit les observations. La marque du référentiel reste administrable séparément.
@@ -166,7 +204,7 @@ Proposition de flux privé sur `POST /v1/device/lab-monitor/location` avec les m
 
 ## Validation attendue pour le pilote
 
-1. Enrôler une tablette déjà dans l’inventaire et vérifier que ses mesures arrivent sur sa fiche, avec IP, batterie, température batterie, RAM et espace libre lorsque disponibles.
+1. Ouvrir l’app sans identifiants saisis, approuver l’appareil dans le Dashboard et vérifier que ses mesures arrivent sur sa fiche, avec IP, batterie, température batterie, RAM et espace libre lorsque disponibles.
 2. Couper le réseau, produire deux relevés, le rétablir et vérifier le rattrapage sans doublons.
 3. Changer de réseau et vérifier la mise à jour des adresses sans créer de fiche supplémentaire.
 4. Tester un jeton invalide, une mesure manquante et un heartbeat vide.

@@ -20,7 +20,8 @@ final class Dashboard
             if (isset($codes[$row['MTC_N_MTT_ID']]))
                 $current[$row['MTC_N_EQU_ID']][$codes[$row['MTC_N_MTT_ID']]]=['value'=>(float)$row['MTC_N_VALUE'],'at'=>$row['MTC_DT_SAMPLE']];
         }
-        $mobileIds=array_fill_keys(array_column(DeviceTelemetry::bindings(),'equipment'),true);
+        $mobileIds=array_fill_keys(array_merge(array_column(DeviceTelemetry::bindings(),'equipment'),
+            array_column(DeviceEnrollment::reporting($business),'DER_N_EQU_ID')),true);
         $cards=[];
         foreach ($list as $item) {
             $id=$item['EQU_N_ID'];
