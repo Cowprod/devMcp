@@ -161,8 +161,9 @@ final class Topology
         $jobs=[];
         foreach ($flows['jobs'] as $job) {
             $node=$machineIds[$job['machine_id']??'']??null;
-            unset($job['machine_id']);
-            $jobs[]=$job+['node'=>$node,'origin'=>$node===null?null:$centre];
+            $routeKey=substr(hash_hmac('sha256','lab-map:job:'.$job['family'].':'.$job['job_id'],$key),0,32);
+            unset($job['machine_id'],$job['job_id']);
+            $jobs[]=$job+['node'=>$node,'origin'=>$node===null?null:$centre,'routeKey'=>$routeKey];
         }
         $traffic=[];
         foreach ($flows['traffic'] as $link) {

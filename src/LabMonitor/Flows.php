@@ -15,7 +15,7 @@ final class Flows
         $jobs=oRs('',__DIR__.'/flows.sql','',false,'',$business);
         if (!$internal) {
             foreach ($jobs as &$job)
-                unset($job['machine_id']);
+                unset($job['machine_id'],$job['job_id']);
             unset($job);
         }
         $equipment=array_column(oRs('',__DIR__.'/equipment.sql','',false,'',$business),null,'EQU_N_ID');

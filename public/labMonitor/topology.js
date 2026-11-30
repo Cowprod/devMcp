@@ -236,6 +236,13 @@
         return spinner;
     }
 
+    function leaveTaskRoute() {
+        const {left,top}=taskRoute;
+        taskRoute=null;
+        if (document.activeElement===byId('mapCloseTaskRoute')) viewport.focus({preventScroll:true});
+        requestAnimationFrame(()=>viewport.scrollTo(left,top));
+    }
+
     function currentJobPanel(jobs) {
         if (!jobs.length) return null;
         const job=jobs[0];
@@ -245,11 +252,12 @@
         const others=jobs.length>1?' · +'+(jobs.length-1):'';
         text.append(element('strong','d-block',label),element('span','lab-muted',(states[job.state]??job.state)+others));
         panel.append(jobSpinner(),text);
-        if (job.origin && job.origin!==job.node && data.nodes.some(node=>node.id===job.origin)) {
+        if (job.routeKey && job.origin && job.origin!==job.node && data.nodes.some(node=>node.id===job.origin)) {
             const locate=element('button','btn btn-sm btn-dark ms-sm-auto','Voir le trajet');
             locate.type='button';
             locate.addEventListener('click',()=>{
-                taskRoute={from:job.origin,to:job.node};
+                taskRoute={key:job.routeKey,from:job.origin,to:job.node,
+                    left:taskRoute?.left??viewport.scrollLeft,top:taskRoute?.top??viewport.scrollTop};
                 renderMap();
                 viewport.scrollTo(0,0);
                 area.closest('.lab-map-area').scrollIntoView({block:'start'});
@@ -488,7 +496,7 @@
     function renderMap() {
         const focused=[...elements].find(([,el])=>el===document.activeElement)?.[0];
         elements.clear();
-        if (taskRoute && !runningJobs(taskRoute.to).some(job=>job.origin===taskRoute.from)) taskRoute=null;
+        if (taskRoute && !runningJobs(taskRoute.to).some(job=>job.routeKey===taskRoute.key)) leaveTaskRoute();
         const route=taskRoute;
         const items=data.nodes.filter(route?item=>item.id===route.from||item.id===route.to:filtered);
         const sitesWithEndpoints=new Set(items.map(item=>item.site));
@@ -592,6 +600,7 @@
         for (const {edge,x0,y0,x1,y1,mid} of geometry) {
             const [color,,dash]=palette[edge.kind]??palette.declared;
             const work=edge.kind==='work';
+            ctx.lineCap=work?'round':'butt';
             ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(mid,y0);ctx.lineTo(mid,y1);ctx.lineTo(x1,y1);
             if (work) {
                 ctx.setLineDash([]);
@@ -599,7 +608,7 @@
                 ctx.stroke();
             }
             ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=work?4:edge.animated?2.5:1.5;
-            ctx.lineDashOffset=edge.animated&&!motion.matches?-now/(work?24:45):0;
+            ctx.lineDashOffset=edge.animated&&!motion.matches?-now/(work?17:45):0;
             ctx.setLineDash(dash);
             ctx.stroke();
             ctx.setLineDash([]);
@@ -871,9 +880,8 @@
         viewport.scrollTo(0,0);updatePrefs();
     });
     byId('mapCloseTaskRoute').addEventListener('click',()=>{
-        taskRoute=null;
+        leaveTaskRoute();
         renderMap();
-        viewport.focus({preventScroll:true});
     });
     viewport.addEventListener('scroll',measureEdges,{passive:true});
     new ResizeObserver(measureEdges).observe(viewport);
