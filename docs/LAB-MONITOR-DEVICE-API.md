@@ -144,6 +144,7 @@ Regrouper les relevés en attente après reconnexion. Conserver leur heure d’o
   "samples": [
     {
       "at": "2026-11-29T08:31:00Z",
+      "collection_trigger": "foreground",
       "values": { "battery_percent": 78, "charging": 1 }
     },
     {
@@ -161,6 +162,8 @@ Content-Type: application/json
 {"protocol_version":1,"ok":true,"accepted":2}
 ```
 
+- `collection_trigger` est facultatif et se place dans le relevé, au même niveau que `at` et `values`. Valeurs acceptées, issues du diagnostic d’iOS 0.4.7 : `foreground`, `background_transition`, `location_event` et `bg_refresh`. L’omettre quand le déclencheur est inconnu. `location_event` décrit la raison de la collecte et ne contient aucune coordonnée GPS.
+- Le serveur conserve les déclencheurs individuels pendant 24 h. S’il reçoit plusieurs fois le même relevé, il garde le premier déclencheur renseigné. La fiche du tableau de bord affiche celui du dernier relevé lorsqu’il est renseigné. L’historique affiche chaque relevé annoté dans la période sélectionnée.
 - De 1 à 60 relevés par lot et 32 Kio au maximum. Horodatage UTC à la seconde, âgé de moins de 24 h et avec une marge de 15 s dans le futur. Écarter les entrées expirées avant de réessayer.
 - Après perte de réseau, `429` ou `503`, réessayer avec temporisation progressive et les mêmes horodatages. Le serveur déduplique par équipement, métrique et horodatage. `accepted` compte les relevés validés du lot.
 - Sur `401`, signaler un problème de provisionnement. Sur `400`, vérifier les noms des champs, les unités et l’heure. Sur `413`, réduire le lot. Sur `415`, envoyer `application/json`.

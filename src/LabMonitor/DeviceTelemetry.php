@@ -12,6 +12,13 @@ final class DeviceTelemetry
         'wifi_link_mbps','memory_total','memory_used','disk_total','disk_free','uptime',
         'app_cpu_time_ms_delta','app_cpu_interval_ms'];
 
+    public const COLLECTION_TRIGGERS = [
+        'foreground'=>'Premier plan',
+        'background_transition'=>'Passage en arrière-plan',
+        'location_event'=>'Événement de localisation',
+        'bg_refresh'=>'Actualisation en arrière-plan',
+    ];
+
     public static function bindings(): array
     {
         $file='/etc/devmcp-admin/lab-monitor-devices.php';
@@ -36,6 +43,15 @@ final class DeviceTelemetry
             || array_diff(array_keys($payload),['protocol_version','samples','inventory'])!==[])
             throw new InvalidArgumentException('Protocole invalide');
         [$times,$values]=Store::normalizeBatch($payload['samples'],self::METRICS);
+        $aTriggers=[];
+        foreach ($payload['samples'] as $nIndex=>$aSample) {
+            if (!array_key_exists('collection_trigger',$aSample))
+                continue;
+            $sTrigger=$aSample['collection_trigger'];
+            if (!is_string($sTrigger) || !isset(self::COLLECTION_TRIGGERS[$sTrigger]))
+                throw new InvalidArgumentException('Déclencheur de collecte invalide');
+            $aTriggers[$times[$nIndex]]??=$sTrigger;
+        }
         $facts=null;
         if (array_key_exists('inventory',$payload)) {
             if (!is_array($payload['inventory']))
@@ -47,7 +63,7 @@ final class DeviceTelemetry
         foreach ($values as $sample)
             if (array_diff_key($sample,$ids)!==[])
                 throw new RuntimeException('Métrique non activée');
-        Store::recordTelemetry($config,$id,$times,$values,$ids,$facts,max($times),true);
+        Store::recordTelemetry($config,$id,$times,$values,$ids,$facts,max($times),true,$aTriggers);
         return count($payload['samples']);
     }
 

@@ -28,6 +28,7 @@ cp -a "$current/vendor" "$stage/"
 ln -s "$(realpath "$current/socle-assets")" "$stage/socle-assets"
 find "$stage/src/LabMonitor" "$stage/public/labMonitor" -name '*.php' -print0 | xargs -0 -n1 php -l
 mariadb devmcp_telemetry < "$stage/database/lab-monitor/004_retention.sql"
+mariadb devmcp_telemetry < "$stage/database/lab-monitor/013_device_collection.sql"
 
 if ! getent passwd devmcp-lab-retention >/dev/null; then
     useradd --system --user-group --no-create-home --shell /usr/sbin/nologin devmcp-lab-retention
@@ -65,6 +66,8 @@ PHP
     chmod 0640 "$tmp"
     mv -T "$tmp" "$retention"
 fi
+
+mariadb -e "GRANT SELECT, DELETE ON devmcp_telemetry.T_DEVICECOLLECTION TO 'devmcp_lab_retention'@'localhost'"
 
 nginx_activate=0
 rollback() {

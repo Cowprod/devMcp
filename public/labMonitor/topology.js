@@ -264,6 +264,7 @@
             const appCpu=cpuTime?.at===cpuInterval?.at && cpuInterval?.value>0?100*cpuTime.value/cpuInterval.value:null;
             field('CPU de l’application',appCpu==null?null:number.format(appCpu)+' % d’un cœur');
             field('Dernière télémétrie reçue',machine?.received?time(machine.received):null);
+            field('Déclencheur du dernier relevé',machine?.collectionTrigger);
             field('Modèle relevé',[reported.manufacturer,reported.model].filter(Boolean).join(' · '));
             field('Application de télémétrie',reported.app_version);
             field('Niveau API Android',reported.android_api);

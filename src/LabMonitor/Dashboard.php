@@ -14,7 +14,7 @@ final class Dashboard
         $list=oRs('',__DIR__.'/equipment.sql','',false,'',$business);
         $codes=array_column(oRs('',__DIR__.'/metricType.sql','',false,'',$business),'MTT_CH_KEY','MTT_N_ID');
         $db=Store::connect($config,'telemetry_read');
-        $seen=array_column($db->query('SELECT HBT_N_EQU_ID,HBT_DT_SAMPLE,HBT_DT_RECEIVED FROM T_HEARTBEAT')->fetchAll(),null,'HBT_N_EQU_ID');
+        $seen=array_column(oRs('',__DIR__.'/dashboardHeartbeat.sql','',false,'',$db),null,'HBT_N_EQU_ID');
         $current=[];
         foreach ($db->query("SELECT MTC_N_EQU_ID,MTC_N_MTT_ID,MTC_N_VALUE,MTC_DT_SAMPLE FROM T_METRICCURRENT WHERE MTC_CH_SERIES=''") as $row) {
             if (isset($codes[$row['MTC_N_MTT_ID']]))
@@ -42,7 +42,8 @@ final class Dashboard
             $cards[]=['name'=>$item['EQU_CH_LABEL']??'Équipement sans nom','state'=>$state,
                 'sample'=>$sample,'ping'=>$ping,'metrics'=>$id===null?[]:($current[$id]??[])]
                 + ($internal?['equipment_id'=>$id,'machine_id'=>$item['EQU_CH_MACHINE_ID'],'device_reporting'=>$mobile,
-                    'received'=>$mobile?($seen[$id]['HBT_DT_RECEIVED']??null):null]:[]);
+                    'received'=>$mobile?($seen[$id]['HBT_DT_RECEIVED']??null):null,
+                    'collection_trigger'=>$mobile?DeviceTelemetry::COLLECTION_TRIGGERS[$seen[$id]['DCL_CH_TRIGGER']??'']??null:null]:[]);
         }
         return $cards;
     }

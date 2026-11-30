@@ -141,6 +141,7 @@ final class Topology
                 'positionRecent'=>isset($recentPositions[$id]) && ($item['device_reporting']??false),
                 'machine'=>(($item['device_reporting']??false) || $isCentral || $record['EQU_CH_MACHINE_ID']!==null || ($host!==null && $probe===null) || $vm!==null)?[
                     'state'=>$state,'sample'=>$last,'received'=>$item['received']??null,'ping'=>$item['ping']??null,'agent_live'=>$agentFresh,
+                    'collectionTrigger'=>$item['collection_trigger']??null,
                     'metrics'=>$metrics,'proxmox'=>$vm===null?null:['at'=>$vm['at'],'fresh'=>$vm['fresh'],'state'=>$vm['state']],
                     'host'=>$probe===null?$host:null,
                     'registry_os'=>$agent['MAC_CH_OS_FAMILY']??null,

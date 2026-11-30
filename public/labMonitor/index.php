@@ -30,7 +30,7 @@ require __DIR__.'/top.php';
         <a href="/lab-monitor/topology" class="btn btn-secondary"><i class="fa-solid fa-diagram-project me-2"></i>Ouvrir la carte</a>
         <p id="liveStatus" class="m-0 align-self-center" aria-live="polite">Connexion au flux…</p>
     </div>
-    <div class="row g-3" id="equipment">
+    <div class="row gx-2 gy-3" id="equipment">
         <?php foreach ($rows as $row): ?>
         <div class="col-12 col-md-6 col-xl-4"><article class="card h-100"><div class="card-body">
             <h2 class="h5"><?= htmlspecialchars($row['name'], ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8') ?></h2>
@@ -60,7 +60,18 @@ require __DIR__.'/top.php';
             </div>
         </form>
         <p id="labHistoryStatus" class="small" role="status"></p>
-        <div class="row g-3" id="labHistoryCharts"></div>
+        <section id="labCollections" class="card mb-3" aria-labelledby="labCollectionsTitle" hidden>
+            <div class="card-body">
+                <h3 class="h6" id="labCollectionsTitle">Déclencheurs de collecte</h3>
+                <div class="table-responsive"><table class="table table-sm mb-2">
+                    <thead><tr><th scope="col">Heure du relevé</th><th scope="col">Déclencheur</th></tr></thead>
+                    <tbody id="labCollectionRows"></tbody>
+                </table></div>
+                <button id="labCollectionsMore" class="btn btn-sm btn-secondary" type="button" hidden>Afficher les relevés précédents</button>
+                <p id="labCollectionsStatus" class="small mb-0" role="status"></p>
+            </div>
+        </section>
+        <div class="row gx-2 gy-3" id="labHistoryCharts"></div>
     </section>
 </main>
 <?php require __DIR__.'/bottom.php';

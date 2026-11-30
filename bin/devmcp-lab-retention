@@ -11,7 +11,10 @@ if (PHP_SAPI!=='cli' || $argc>2)
 try {
     $config=require $argv[1]??'/etc/devmcp-lab-retention.php';
     $db=Store::connect($config,'telemetry_retention');
-    echo json_encode(Retention::run($db,time()),JSON_THROW_ON_ERROR).PHP_EOL;
+    $report=Retention::run($db,time());
+    $report['collection_triggers']=$db->exec('DELETE FROM T_DEVICECOLLECTION
+        WHERE DCL_DT_SAMPLE<UTC_TIMESTAMP()-INTERVAL 1 DAY ORDER BY DCL_DT_SAMPLE LIMIT 50000');
+    echo json_encode($report,JSON_THROW_ON_ERROR).PHP_EOL;
 } catch (Throwable $error) {
     fwrite(STDERR,'Lab Monitor rétention : '.$error->getMessage().PHP_EOL);
     exit(1);

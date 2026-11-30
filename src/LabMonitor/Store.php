@@ -126,7 +126,7 @@ final class Store
         return [$times,$values];
     }
 
-    public static function recordTelemetry(array $config,int $equipment,array $times,array $values,array $ids,?array $inventory=null,?string $inventoryAt=null,bool $mobile=false): void
+    public static function recordTelemetry(array $config,int $equipment,array $times,array $values,array $ids,?array $inventory=null,?string $inventoryAt=null,bool $mobile=false,array $aTriggers=[]): void
     {
         $db=self::connect($config,'telemetry_write');
         $db->beginTransaction();
@@ -159,6 +159,17 @@ final class Store
                     WHERE MTS_N_EQU_ID=? AND MTS_DT_SAMPLE BETWEEN ? AND ? ORDER BY MTS_DT_SAMPLE
                     ON DUPLICATE KEY UPDATE MTC_N_VALUE=IF(VALUES(MTC_DT_SAMPLE)>MTC_DT_SAMPLE,VALUES(MTC_N_VALUE),MTC_N_VALUE),
                     MTC_DT_SAMPLE=GREATEST(MTC_DT_SAMPLE,VALUES(MTC_DT_SAMPLE))')->execute([$equipment,min(array_keys($values)),max(array_keys($values))]);
+            }
+            if ($aTriggers!==[]) {
+                $aRows=[];
+                $aParams=[];
+                ksort($aTriggers);
+                foreach ($aTriggers as $sAt=>$sTrigger) {
+                    $aRows[]='(?,?,?)';
+                    array_push($aParams,$equipment,$sAt,$sTrigger);
+                }
+                $db->prepare('INSERT INTO T_DEVICECOLLECTION (DCL_N_EQU_ID,DCL_DT_SAMPLE,DCL_CH_TRIGGER) VALUES '
+                    .implode(',',$aRows).' ON DUPLICATE KEY UPDATE DCL_CH_TRIGGER=DCL_CH_TRIGGER')->execute($aParams);
             }
             if ($inventory!==null)
                 HostInventory::persist($db,$equipment,$inventory,$inventoryAt);

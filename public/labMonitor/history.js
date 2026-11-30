@@ -5,6 +5,12 @@
     if (!form) return;
     const charts = document.getElementById('labHistoryCharts');
     const status = document.getElementById('labHistoryStatus');
+    const collections = document.getElementById('labCollections');
+    const collectionRows = document.getElementById('labCollectionRows');
+    const moreCollections = document.getElementById('labCollectionsMore');
+    const collectionStatus = document.getElementById('labCollectionsStatus');
+    const collectionClock = new Intl.DateTimeFormat('fr-FR', {dateStyle:'short',timeStyle:'medium'});
+    let before = null;
     const number = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
     const clock = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     const definitions = [
@@ -102,6 +108,35 @@
         if (snapshot) series.forEach((item, index) => draw(item, snapshot, definitions[index]));
     }
 
+    function appendCollections(data) {
+        for (const sample of data.collections) {
+            const row = collectionRows.insertRow();
+            row.insertCell().textContent = collectionClock.format(sample.at * 1000);
+            row.insertCell().textContent = sample.label;
+        }
+        before = data.collections_before;
+        moreCollections.hidden = before === null;
+        collections.hidden = collectionRows.rows.length === 0;
+    }
+
+    moreCollections.addEventListener('click', async () => {
+        const request = pending;
+        const params = new URLSearchParams(new FormData(form));
+        params.set('before',before);
+        moreCollections.disabled = true;
+        collectionStatus.textContent = '';
+        try {
+            const response = await fetch('/lab-monitor/history?' + params,{signal:request.signal,cache:'no-store'});
+            if (!response.ok) throw Error('history');
+            const data = await response.json();
+            if (pending === request) appendCollections(data);
+        } catch {
+            if (!request.signal.aborted) collectionStatus.textContent = 'Impossible de charger les relevés précédents.';
+        } finally {
+            if (pending === request) moreCollections.disabled = false;
+        }
+    });
+
     async function load() {
         if (!form.elements.equipment.value) {
             status.textContent = 'Aucun équipement disponible.';
@@ -110,6 +145,10 @@
         pending?.abort();
         const request = new AbortController();
         pending = request;
+        collectionRows.replaceChildren();
+        collections.hidden = true;
+        moreCollections.disabled = false;
+        collectionStatus.textContent = '';
         status.textContent = 'Chargement de l’historique…';
         try {
             const params = new URLSearchParams(new FormData(form));
@@ -118,6 +157,7 @@
             const data = await response.json();
             if (pending !== request) return;
             snapshot = data;
+            appendCollections(data);
             render();
             status.textContent = 'Heures affichées dans le fuseau du navigateur.';
         } catch (error) {
