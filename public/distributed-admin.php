@@ -696,7 +696,7 @@ main.container-fluid{max-width:1800px;padding:12px!important}
 <nav class="td-nav" aria-label="Navigation principale"><div class="container-fluid">
 <a class="td-brand" href="#dashboard"><i class="fa-solid fa-server me-2" aria-hidden="true"></i>devMcp</a>
 <a class="td-tab active" href="#dashboard" data-td-view="dashboard"><i class="fa-solid fa-gauge-high me-1" aria-hidden="true"></i> Tableau de bord</a>
-<a class="td-tab" href="/lab-monitor/plans"><i class="fa-solid fa-map me-1" aria-hidden="true"></i> Plans du Lab</a>
+<a class="td-tab" href="/lab-monitor/topology"><i class="fa-solid fa-map me-1" aria-hidden="true"></i> Carte du Lab</a>
 <a class="td-tab" href="#machines" data-td-view="machines"><i class="fa-solid fa-computer me-1" aria-hidden="true"></i> Machines</a>
 <a class="td-tab" href="#projects" data-td-view="projects"><i class="fa-solid fa-folder-tree me-1" aria-hidden="true"></i> Projets</a>
 <a class="td-tab" href="#themes" data-td-view="themes"><i class="fa-solid fa-palette me-1" aria-hidden="true"></i> Chartes</a>
