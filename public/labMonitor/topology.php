@@ -104,6 +104,12 @@ require __DIR__.'/top.php';
                     <?php endforeach; ?>
                 </details>
             </form>
+            <div id="mapTaskRoute" class="mb-2" hidden>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <span id="mapTaskRouteLabel" class="small"></span>
+                    <button id="mapCloseTaskRoute" class="btn btn-sm btn-secondary" type="button">Quitter le trajet</button>
+                </div>
+            </div>
             <details class="lab-legend-wrap" id="mapLegendBox"><summary>Légende</summary><div id="mapLegend" class="lab-legend"></div></details>
             <div id="mapViewport" class="lab-map-viewport" tabindex="0" aria-label="Zone de défilement de la carte">
                 <div class="lab-map" id="labMap">

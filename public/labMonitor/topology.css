@@ -160,6 +160,12 @@
 .lab-legend span::before { content:""; display:inline-block; width:13px; border-top:2px solid var(--edge); vertical-align:middle; margin-right:.25rem; }
 
 .lab-details { overflow-wrap:anywhere; }
+.lab-current-job {
+    display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; margin:.48rem 0;
+    padding:.35rem .5rem; border-radius:6px; background:#17344a; font-size:.75rem;
+}
+.lab-current-job-text { flex:1 1 11rem; min-width:0; }
+.lab-current-job .lab-job-spinner { width:1rem; height:1rem; }
 .lab-equipment-heading { display:flex; align-items:center; gap:.5rem; margin-bottom:.4rem; }
 .lab-details-expander { padding-top:.32rem; color:var(--muted); }
 .lab-details-expander summary { cursor:pointer; }

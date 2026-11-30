@@ -19,7 +19,7 @@
         hosting:['#91a5bc','Hébergement VM',[]], physical:['#55d6a1','Connexion physique',[]],
         virtual:['#7daaff','Liaison virtuelle',[4,4]], declared:['#bdc9d6','Relation déclarée',[2,5]],
         observed:['#68e6cf','Appareil observé par ADB',[3,3]], traffic:['#c7a5ff','Collecte HTTPS',[5,5]],
-        work:['#64dcff','Tâche distribuée par devMCP',[8,5]],
+        work:['#64dcff','Tâche distribuée par devMCP',[10,7]],
     };
     const defaultPrefs = {sites:true,details:true,activity:true,telemetry:true,alerts:true,health:true,machines:true,storage:true,order:'sites-first',density:'normal',
         vm:true,peripherals:true,networks:true,metrics:true,offline:true,unmonitored:true,layer:'overview',zoom:100};
@@ -39,6 +39,7 @@
     let selected = data.centre ?? data.nodes[0]?.id;
     let site = '', search = '';
     let showDetails = false;
+    let taskRoute = null;
     let mapLinks = [];
     let geometry = [];
     let scene = null;
@@ -225,6 +226,40 @@
         return link;
     }
 
+    function runningJobs(id) {
+        return data.jobs.filter(job=>job.node===id&&running.has(job.state));
+    }
+
+    function jobSpinner() {
+        const spinner=element('span','spinner-border spinner-border-sm lab-job-spinner');
+        spinner.setAttribute('aria-hidden','true');
+        return spinner;
+    }
+
+    function currentJobPanel(jobs) {
+        if (!jobs.length) return null;
+        const job=jobs[0];
+        const panel=element('div','lab-current-job');
+        const text=element('div','lab-current-job-text');
+        const label=[job.project,job.action].filter(Boolean).join(' · ');
+        const others=jobs.length>1?' · +'+(jobs.length-1):'';
+        text.append(element('strong','d-block',label),element('span','lab-muted',(states[job.state]??job.state)+others));
+        panel.append(jobSpinner(),text);
+        if (job.origin && job.origin!==job.node && data.nodes.some(node=>node.id===job.origin)) {
+            const locate=element('button','btn btn-sm btn-dark ms-sm-auto','Voir le trajet');
+            locate.type='button';
+            locate.addEventListener('click',()=>{
+                taskRoute={from:job.origin,to:job.node};
+                renderMap();
+                viewport.scrollTo(0,0);
+                area.closest('.lab-map-area').scrollIntoView({block:'start'});
+                byId('mapCloseTaskRoute').focus({preventScroll:true});
+            });
+            panel.append(locate);
+        }
+        return panel;
+    }
+
     function renderDetails() {
         const item=data.nodes.find(item=>item.id===selected);
         if (!item) {details.replaceChildren(element('p','mb-0','Sélectionne un équipement.'));return;}
@@ -327,7 +362,8 @@
         technical.append(element('summary','small','Détails techniques'),fields,related);
         const readings=item.deviceReporting||item.adb?deviceReadings(item):machineReadings(item);
         const meters=equipmentGauges(readings);
-        details.replaceChildren(title,...(meters?[meters]:[]),technical,links);
+        const currentJob=currentJobPanel(runningJobs(item.id));
+        details.replaceChildren(title,...[currentJob,meters].filter(Boolean),technical,links);
     }
 
     function card(item,children) {
@@ -373,11 +409,10 @@
                 if (hasDeviceReadings) button.setAttribute('aria-description',descriptions.join(' · '));
             }
         }
-        const jobs=data.jobs.filter(job=>job.node===item.id&&running.has(job.state));
+        const jobs=runningJobs(item.id);
         if (jobs.length) {
             const summary=jobs.length===1?'1 tâche en cours':jobs.length+' tâches en cours';
-            const spinner=element('span','spinner-border spinner-border-sm lab-job-spinner');
-            spinner.setAttribute('aria-hidden','true');
+            const spinner=jobSpinner();
             spinner.title=summary+' · '+jobs.map(job=>job.action).join(', ');
             title.append(spinner);
             button.setAttribute('aria-label',button.getAttribute('aria-label')+' · '+summary);
@@ -444,7 +479,7 @@
             button.append(icon(group.id==='unplaced'?'cloud':group.id?'building':'layer-group'),label,element('span','lab-site-count',count));
             button.dataset.site=group.id;
             button.setAttribute('aria-pressed',String(site===group.id));
-            button.addEventListener('click',()=>{site=group.id;render();});
+            button.addEventListener('click',()=>{taskRoute=null;site=group.id;render();});
             return button;
         }));
         if (activeSite!==undefined) [...panel.children].find(el=>el.dataset.site===activeSite)?.focus({preventScroll:true});
@@ -453,7 +488,12 @@
     function renderMap() {
         const focused=[...elements].find(([,el])=>el===document.activeElement)?.[0];
         elements.clear();
-        const items=data.nodes.filter(filtered);
+        if (taskRoute && !runningJobs(taskRoute.to).some(job=>job.origin===taskRoute.from)) taskRoute=null;
+        const route=taskRoute;
+        const items=data.nodes.filter(route?item=>item.id===route.from||item.id===route.to:filtered);
+        const sitesWithEndpoints=new Set(items.map(item=>item.site));
+        byId('mapTaskRoute').hidden=!route;
+        byId('mapTaskRouteLabel').textContent=route?labelFor(route.from)+' → '+labelFor(route.to):'';
         const ids=new Set(items.map(item=>item.id));
         const children=new Map();
         const roots=items.filter(item=>{
@@ -467,13 +507,15 @@
             for (const item of roots.filter(item=>item.site===group.id&&item.zone===zoneId))
                 list.append(card(item,children));
             for (const zone of data.zones.filter(zone=>zone.site===group.id&&zone.parent===zoneId)) {
+                const contents=zoneContents(group,zone.id);
+                if (route && !contents.childElementCount) continue;
                 const field=element('section','lab-zone');
-                field.append(element('h3','h6',zone.label),zoneContents(group,zone.id));
+                field.append(element('h3','h6',zone.label),contents);
                 list.append(field);
             }
             return list;
         }
-        byId('mapSites').replaceChildren(...data.sites.filter(group=>!site||site===group.id).map(group=>{
+        byId('mapSites').replaceChildren(...data.sites.filter(group=>route?sitesWithEndpoints.has(group.id):!site||site===group.id).map(group=>{
             const section=element('section','lab-site');
             const contents=zoneContents(group,null);
             section.append(element('h2','mb-2',group.label),contents.children.length?contents:
@@ -487,7 +529,7 @@
 
     function updateLinks() {
         const visible=edge=>edge.from!==edge.to && elements.has(edge.from)&&elements.has(edge.to);
-        const layer=prefs.layer;
+        const layer=taskRoute?'work':prefs.layer;
         const work=new Map();
         for (const job of data.jobs) {
             const edge={from:job.origin,to:job.node,kind:'work',animated:true};
@@ -549,14 +591,22 @@
         ctx.clearRect(0,0,scene.width,scene.height);
         for (const {edge,x0,y0,x1,y1,mid} of geometry) {
             const [color,,dash]=palette[edge.kind]??palette.declared;
-            ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=edge.animated?2.5:1.5;
-            ctx.lineDashOffset=edge.animated&&!motion.matches?-now/(edge.kind==='work'?24:45):0;
+            const work=edge.kind==='work';
+            ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(mid,y0);ctx.lineTo(mid,y1);ctx.lineTo(x1,y1);
+            if (work) {
+                ctx.setLineDash([]);
+                ctx.strokeStyle='#122235';ctx.lineWidth=8;
+                ctx.stroke();
+            }
+            ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=work?4:edge.animated?2.5:1.5;
+            ctx.lineDashOffset=edge.animated&&!motion.matches?-now/(work?24:45):0;
             ctx.setLineDash(dash);
-            ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(mid,y0);ctx.lineTo(mid,y1);ctx.lineTo(x1,y1);ctx.stroke();
+            ctx.stroke();
             ctx.setLineDash([]);
             if (edge.kind!=='hosting') {
-                const dx=mid<x1?-6:6;
-                ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x1+dx,y1-3);ctx.lineTo(x1+dx,y1+3);ctx.fill();
+                const edgeArrow=work?5:3;
+                const dx=(mid<x1?-1:1)*edgeArrow*2;
+                ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x1+dx,y1-edgeArrow);ctx.lineTo(x1+dx,y1+edgeArrow);ctx.fill();
             }
         }
     }
@@ -805,18 +855,25 @@
     controls.addEventListener('submit',event=>event.preventDefault());
     journal.addEventListener('submit',event=>event.preventDefault());
     controls.addEventListener('input',event=>{
+        taskRoute=null;
         const input=event.target;
         if (input.name==='site') {site=input.value;render();}
         else if (input.name==='search') {search=input.value.trim().toLowerCase();renderMap();}
         else if (input.type==='checkbox') {prefs[input.name]=input.checked;updatePrefs();}
     });
     journal.addEventListener('input',renderJournal);
-    for (const button of buttons) button.addEventListener('click',()=>{prefs.layer=button.dataset.layer;updatePrefs();});
+    for (const button of buttons) button.addEventListener('click',()=>{taskRoute=null;prefs.layer=button.dataset.layer;updatePrefs();});
     byId('mapZoomIn').addEventListener('click',()=>{prefs.zoom=Math.min(175,prefs.zoom+25);updatePrefs();});
     byId('mapZoomOut').addEventListener('click',()=>{prefs.zoom=Math.max(75,prefs.zoom-25);updatePrefs();});
     byId('mapRecenter').addEventListener('click',()=>{
+        taskRoute=null;
         prefs.zoom=100;site='';search='';controls.elements.search.value='';
         viewport.scrollTo(0,0);updatePrefs();
+    });
+    byId('mapCloseTaskRoute').addEventListener('click',()=>{
+        taskRoute=null;
+        renderMap();
+        viewport.focus({preventScroll:true});
     });
     viewport.addEventListener('scroll',measureEdges,{passive:true});
     new ResizeObserver(measureEdges).observe(viewport);
@@ -824,7 +881,7 @@
     motion.addEventListener('change',()=>paintEdges(performance.now()));
     applyPrefs();
     render();
-    byId('mapLayerCompact').addEventListener('change',event=>{prefs.layer=event.target.value;updatePrefs();});
+    byId('mapLayerCompact').addEventListener('change',event=>{taskRoute=null;prefs.layer=event.target.value;updatePrefs();});
     const adaptLegend=()=>{byId('mapLegendBox').open=!compactScreen.matches;};
     compactScreen.addEventListener('change',adaptLegend);
     adaptLegend();
