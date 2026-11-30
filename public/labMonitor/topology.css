@@ -144,7 +144,10 @@
 .lab-chips { display:flex; flex-wrap:wrap; gap:.2rem; padding-top:.18rem; }
 .lab-chip { display:flex; align-items:center; gap:.22rem; border-radius:4px; background:var(--tone-bg); color:var(--tone);
     padding:.08rem .23rem; font-size:.61rem; font-variant-numeric:tabular-nums; }
-.lab-running { color:#ffc36c; }
+.lab-job-spinner { width:.85rem; height:.85rem; flex-shrink:0; color:#64dcff; }
+@media (prefers-reduced-motion: reduce) {
+    .lab-job-spinner { animation:none; }
+}
 .lab-small { font-size:.73rem; }
 .lab-controls,.lab-legend { display:flex; flex-wrap:wrap; gap:.35rem .5rem; align-items:center; }
 .lab-controls .form-control,.lab-controls .form-select { width:auto; max-width:100%; }

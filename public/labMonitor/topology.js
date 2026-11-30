@@ -19,7 +19,7 @@
         hosting:['#91a5bc','Hébergement VM',[]], physical:['#55d6a1','Connexion physique',[]],
         virtual:['#7daaff','Liaison virtuelle',[4,4]], declared:['#bdc9d6','Relation déclarée',[2,5]],
         observed:['#68e6cf','Appareil observé par ADB',[3,3]], traffic:['#c7a5ff','Collecte HTTPS',[5,5]],
-        work:['#64dcff','Tâche devMCP',[8,5]],
+        work:['#64dcff','Tâche distribuée par devMCP',[8,5]],
     };
     const defaultPrefs = {sites:true,details:true,activity:true,telemetry:true,alerts:true,health:true,machines:true,storage:true,order:'sites-first',density:'normal',
         vm:true,peripherals:true,networks:true,metrics:true,offline:true,unmonitored:true,layer:'overview',zoom:100};
@@ -373,10 +373,14 @@
                 if (hasDeviceReadings) button.setAttribute('aria-description',descriptions.join(' · '));
             }
         }
-        if (data.jobs.some(job=>job.node===item.id&&running.has(job.state))) {
-            const jobDot=icon('bolt','lab-running');
-            jobDot.title='Tâche en cours';
-            title.append(jobDot);
+        const jobs=data.jobs.filter(job=>job.node===item.id&&running.has(job.state));
+        if (jobs.length) {
+            const summary=jobs.length===1?'1 tâche en cours':jobs.length+' tâches en cours';
+            const spinner=element('span','spinner-border spinner-border-sm lab-job-spinner');
+            spinner.setAttribute('aria-hidden','true');
+            spinner.title=summary+' · '+jobs.map(job=>job.action).join(', ');
+            title.append(spinner);
+            button.setAttribute('aria-label',button.getAttribute('aria-label')+' · '+summary);
         }
         button.addEventListener('click',()=>selectItem(item.id));
         wrapper.append(button);
@@ -484,15 +488,18 @@
     function updateLinks() {
         const visible=edge=>edge.from!==edge.to && elements.has(edge.from)&&elements.has(edge.to);
         const layer=prefs.layer;
-        const work=[...new Set(data.jobs.filter(job=>running.has(job.state)).map(job=>job.node))]
-            .map(to=>({from:data.centre,to,kind:'work',animated:true}));
+        const work=new Map();
+        for (const job of data.jobs) {
+            const edge={from:job.origin,to:job.node,kind:'work',animated:true};
+            if (running.has(job.state) && visible(edge)) work.set(edge.from+':'+edge.to,edge);
+        }
         const traffic=data.traffic.filter(link=>link.bytes>0).map(link=>({
             from:link.node,to:data.centre,kind:'traffic',animated:Date.now()-date(link.last)<120000,
         }));
         mapLinks=[
             ...(['overview','relations'].includes(layer)?data.relations.filter(edge=>edge.kind!=='planned'):[]),
             ...(['overview','traffic'].includes(layer)?traffic:[]),
-            ...(['overview','work'].includes(layer)?work:[]),
+            ...(['overview','work'].includes(layer)?work.values():[]),
         ].filter(visible);
         const kinds=[...new Set(mapLinks.map(edge=>edge.kind))];
         const legend=byId('mapLegend');
@@ -543,7 +550,7 @@
         for (const {edge,x0,y0,x1,y1,mid} of geometry) {
             const [color,,dash]=palette[edge.kind]??palette.declared;
             ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=edge.animated?2.5:1.5;
-            ctx.lineDashOffset=edge.animated&&!motion.matches?-now/45:0;
+            ctx.lineDashOffset=edge.animated&&!motion.matches?-now/(edge.kind==='work'?24:45):0;
             ctx.setLineDash(dash);
             ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(mid,y0);ctx.lineTo(mid,y1);ctx.lineTo(x1,y1);ctx.stroke();
             ctx.setLineDash([]);
@@ -813,7 +820,8 @@
     });
     viewport.addEventListener('scroll',measureEdges,{passive:true});
     new ResizeObserver(measureEdges).observe(viewport);
-    setInterval(()=>{if (!document.hidden && !motion.matches && geometry.some(link=>link.edge.animated)) paintEdges(performance.now());},100);
+    setInterval(()=>{if (!document.hidden && !motion.matches && geometry.some(link=>link.edge.animated)) paintEdges(performance.now());},33);
+    motion.addEventListener('change',()=>paintEdges(performance.now()));
     applyPrefs();
     render();
     byId('mapLayerCompact').addEventListener('change',event=>{prefs.layer=event.target.value;updatePrefs();});

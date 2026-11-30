@@ -162,7 +162,7 @@ final class Topology
         foreach ($flows['jobs'] as $job) {
             $node=$machineIds[$job['machine_id']??'']??null;
             unset($job['machine_id']);
-            $jobs[]=$job+['node'=>$node];
+            $jobs[]=$job+['node'=>$node,'origin'=>$node===null?null:$centre];
         }
         $traffic=[];
         foreach ($flows['traffic'] as $link) {
