@@ -1003,6 +1003,7 @@
             dialog.showModal();
             if (!snapshot && !refresh.disabled) void load();
         });
+        if (new URLSearchParams(window.location.search).get('mode') === 'discovery') open.click();
         refresh.addEventListener('click', () => { void load(); });
         device.addEventListener('change', selectProposal);
         equipment.addEventListener('change', updateFields);

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-$bLabAllowZtRead=true;
+$bLabAllowZtRead=($_GET['mode']??null)!=='discovery';
 $bLabStream=explode('?',$_SERVER['REQUEST_URI']??'',2)[0]==='/lab-monitor/topology/stream';
 require __DIR__.'/secure.php';
 
@@ -27,7 +27,8 @@ if ($bLabStream) {
 }
 $initial=Topology::snapshot($aLabConfig,$tokens);
 header('Content-Security-Policy: default-src \'self\'; style-src \'self\'; img-src \'self\' data:; script-src \'self\'; connect-src \'self\'; object-src \'none\'; frame-ancestors \'none\'');
-$bDiscovery=!$bLabReadOnly && is_readable('/etc/devmcp-admin/lab-monitor-discovery.php');
+$bDiscoveryConfigured=is_readable('/etc/devmcp-admin/lab-monitor-discovery.php');
+$bDiscovery=$bDiscoveryConfigured && !$bLabReadOnly;
 require __DIR__.'/top.php';
 ?>
 <main class="container-fluid lab-topology px-3 px-xl-4 py-3">
@@ -77,6 +78,8 @@ require __DIR__.'/top.php';
                 <h2 class="lab-panel-title mb-0">Topologie et flux</h2>
                 <?php if ($bDiscovery): ?>
                 <button id="mapDiscover" type="button" class="btn btn-success btn-sm"><i class="fa-solid fa-network-wired me-1" aria-hidden="true"></i> Découverte réseau</button>
+                <?php elseif ($bDiscoveryConfigured): ?>
+                <a href="/lab-monitor/topology?mode=discovery" class="btn btn-success btn-sm"><i class="fa-solid fa-network-wired me-1" aria-hidden="true"></i> Découverte réseau</a>
                 <?php endif; ?>
                 <div class="btn-group btn-group-sm" role="group" aria-label="Zoom">
                     <button id="mapZoomOut" type="button" class="btn btn-secondary" aria-label="Réduire">−</button>
