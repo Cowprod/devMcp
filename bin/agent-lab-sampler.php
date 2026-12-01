@@ -112,9 +112,15 @@ final class HardwareSampler
                 $facts['cpu']=trim($match[1]);
             $facts['addresses']=self::linuxAddresses();
             $facts['temperatures']=self::linuxTemperatures();
+            $nvidia=self::nvidiaReadings();
+            foreach ($nvidia as $reading) {
+                $facts['gpus'][]=$reading['gpu'];
+                if (isset($reading['temperature']))
+                    $facts['temperatures'][]=['label'=>$reading['gpu']['name'],'celsius'=>$reading['temperature']];
+            }
             foreach (glob('/sys/class/drm/card[0-9]*/device') ?: [] as $path) {
                 $device=basename((string)realpath($path));
-                if (!preg_match('/^[a-f0-9]{4}:[a-f0-9]{2}:[a-f0-9]{2}\.[0-7]$/D',$device))
+                if (isset($nvidia[$device]) || !preg_match('/^[a-f0-9]{4}:[a-f0-9]{2}:[a-f0-9]{2}\.[0-7]$/D',$device))
                     continue;
                 $line=trim((string)shell_exec('/usr/bin/lspci -D -s '.escapeshellarg($device).' 2>/dev/null'));
                 $pos=strpos($line,': ',strlen($device));
@@ -229,10 +235,11 @@ final class HardwareSampler
     {
         $values=[];
         if (PHP_OS_FAMILY==='Linux') {
-            $temps=self::linuxTemperatures();
+            $nvidia=self::nvidiaReadings();
+            $temps=[...array_column(self::linuxTemperatures(),'celsius'),...array_column($nvidia,'temperature')];
             if ($temps)
-                $values['temp_celsius']=max(array_column($temps,'celsius'));
-            $activity=[];
+                $values['temp_celsius']=max($temps);
+            $activity=array_column(array_column($nvidia,'gpu'),'usage');
             foreach (glob('/sys/class/drm/card[0-9]*/device/gpu_busy_percent') ?: [] as $file) {
                 $reading=trim((string)@file_get_contents($file));
                 if (ctype_digit($reading) && (int)$reading<=100)
@@ -246,6 +253,39 @@ final class HardwareSampler
                 $values['gpu_percent']=$usage;
         }
         return $values;
+    }
+
+    private static function nvidiaReadings(): array
+    {
+        if (!is_executable('/usr/bin/nvidia-smi') || !is_executable('/usr/bin/timeout'))
+            return [];
+
+        $output=(string)shell_exec('LC_ALL=C /usr/bin/timeout -k 1s 2s /usr/bin/nvidia-smi'
+            .' --query-gpu=pci.bus_id,name,utilization.gpu,memory.total,memory.used,temperature.gpu'
+            .' --format=csv,noheader,nounits 2>/dev/null');
+        $readings=[];
+        foreach (explode("\n",$output) as $line) {
+            if (trim($line)==='')
+                continue;
+            $columns=array_map('trim',str_getcsv($line,',','"',''));
+            if (count($columns)!==6)
+                continue;
+            [$pci,$name,$usage,$total,$used,$temperature]=$columns;
+            if ($name==='' || !preg_match('/^(?:[a-f0-9]{4})?[a-f0-9]{4}:[a-f0-9]{2}:[a-f0-9]{2}\.[0-7]$/Di',$pci))
+                continue;
+            $gpu=['name'=>substr($name,0,180)];
+            if (ctype_digit($usage) && (int)$usage<=100)
+                $gpu['usage']=(int)$usage;
+            foreach (['vram_total'=>$total,'vram_used'=>$used] as $field=>$mib) {
+                if (ctype_digit($mib) && (int)$mib<=intdiv(1_000_000_000_000,1048576))
+                    $gpu[$field]=(int)$mib*1048576;
+            }
+            $reading=['gpu'=>$gpu];
+            if (ctype_digit($temperature) && (int)$temperature<=150)
+                $reading['temperature']=(int)$temperature;
+            $readings[strtolower(substr($pci,-12))]=$reading;
+        }
+        return $readings;
     }
 
     private static function appleGpu(): ?int
