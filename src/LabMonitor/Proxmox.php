@@ -58,7 +58,9 @@ final class Proxmox
         $types=array_column(oRs('',__DIR__.'/metricType.sql','',false,'',$business),'MTT_N_ID','MTT_CH_KEY');
         $db=Store::connect($config,'telemetry_write');
         $prior=$db->prepare('SELECT PMO_CH_STATE,PMO_DT_OBSERVATION,PMO_N_RX_COUNTER,PMO_N_TX_COUNTER FROM T_PROXMOXOBSERVATION WHERE PMO_N_EQU_ID=?');
-        $upsert=$db->prepare('INSERT INTO T_PROXMOXOBSERVATION VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE
+        $upsert=$db->prepare('INSERT INTO T_PROXMOXOBSERVATION
+            (PMO_N_EQU_ID,PMO_DT_OBSERVATION,PMO_CH_STATE,PMO_CH_SAMPLE,PMO_N_RX_COUNTER,PMO_N_TX_COUNTER)
+            VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE
             PMO_DT_OBSERVATION=VALUES(PMO_DT_OBSERVATION),PMO_CH_STATE=VALUES(PMO_CH_STATE),PMO_CH_SAMPLE=VALUES(PMO_CH_SAMPLE),
             PMO_N_RX_COUNTER=VALUES(PMO_N_RX_COUNTER),PMO_N_TX_COUNTER=VALUES(PMO_N_TX_COUNTER)');
         $count=0;
@@ -108,7 +110,7 @@ final class Proxmox
                     }
                     $asset=$equipment[$id];
                     if ($asset['EQU_CH_LOCALKEY']===null && $asset['EQU_CH_MACHINE_ID']===null)
-                        Store::recordTelemetry($config,$id,[$at],[$at=>array_intersect_key($values,$types)],$types);
+                        Store::recordTelemetry($config,$id,[$at],[$at=>array_intersect_key($values,$types)],$types,sActor:'service:lab-monitor-proxmox');
                 }
                 $db->beginTransaction();
                 try {

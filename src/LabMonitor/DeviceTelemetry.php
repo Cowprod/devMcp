@@ -37,7 +37,7 @@ final class DeviceTelemetry
         return $binding['equipment'];
     }
 
-    public static function ingest(array $config,int $id,array $payload): int
+    public static function ingest(array $config,int $id,array $payload,string $sInstallation): int
     {
         if (($payload['protocol_version']??null)!==1 || !is_array($payload['samples']??null)
             || array_diff(array_keys($payload),['protocol_version','samples','inventory'])!==[])
@@ -63,7 +63,7 @@ final class DeviceTelemetry
         foreach ($values as $sample)
             if (array_diff_key($sample,$ids)!==[])
                 throw new RuntimeException('Métrique non activée');
-        Store::recordTelemetry($config,$id,$times,$values,$ids,$facts,max($times),true,$aTriggers);
+        Store::recordTelemetry($config,$id,$times,$values,$ids,$facts,max($times),true,$aTriggers,'device:'.$sInstallation);
         return count($payload['samples']);
     }
 

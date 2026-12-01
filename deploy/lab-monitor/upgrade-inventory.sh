@@ -38,6 +38,12 @@ php "$stage/bin/migrate-lab-brands"
 mariadb devmcp_distributed < "$stage/database/lab-monitor/011_device_enrollment.sql"
 mariadb devmcp_telemetry < "$stage/database/lab-monitor/012_device_location.sql"
 mariadb devmcp_telemetry < "$stage/database/lab-monitor/013_device_collection.sql"
+if ! mariadb -NB -e "SHOW COLUMNS FROM T_METRICSAMPLE LIKE 'MTS_DT_CREATION'" devmcp_telemetry | grep -q '^MTS_DT_CREATION'; then
+    mariadb-dump --single-transaction --quick devmcp_telemetry | gzip -c > "$backup/telemetry-before-creation-trace.sql.gz"
+    gzip -t "$backup/telemetry-before-creation-trace.sql.gz"
+fi
+mariadb devmcp_telemetry < "$stage/database/lab-monitor/014_telemetry_creation_trace.sql"
+mariadb devmcp_distributed < "$stage/database/lab-monitor/015_device_enrollment_creation_trace.sql"
 if test -f /etc/devmcp-lab-retention.php; then
     mariadb -e "GRANT SELECT, DELETE ON devmcp_telemetry.T_DEVICECOLLECTION TO 'devmcp_lab_retention'@'localhost'"
 fi

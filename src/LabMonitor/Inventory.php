@@ -139,6 +139,20 @@ final class Inventory
         return (string)($row['EQU_CH_LABEL']??$row[$prefix.'_CH_NAME']??'Relation');
     }
 
+    public static function signature(string $sActor): string
+    {
+        $aPrevious=$_SESSION??null;
+        $_SESSION=['logged'=>'1','sUser'=>$sActor];
+        try {
+            return sSignature();
+        } finally {
+            if ($aPrevious===null)
+                unset($_SESSION);
+            else
+                $_SESSION=$aPrevious;
+        }
+    }
+
     public static function transaction(PDO $db,string $actor,callable $operation): mixed
     {
         if ((int)$db->query("SELECT GET_LOCK('devmcp_lab_inventory',5)")->fetchColumn()!==1)

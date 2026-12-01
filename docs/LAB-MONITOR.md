@@ -17,6 +17,13 @@ La carte, les mesures, l’inventaire et les plans partagent les équipements de
 - Le journal rapproche les événements de collecte, les tâches et les écritures historisées. L’alerte de disque utilise une mesure récente et l’alerte de collecte se déclenche après interruption d’un agent qui a déjà transmis. Les alertes sont visibles sur la carte.
 - Les modifications métier et les déplacements utilisent `historiseTable()`. L’archivage protège les références de l’inventaire et conserve les lignes. Une insertion complète est nécessaire pour les lignes avec clés étrangères ou champs requis dès l’insertion, notamment zone, relation et position de plan. Les observations, mesures et événements techniques sont stockés dans la base télémétrique avec la politique de rétention du Lab.
 
+## Traçabilité de création
+
+- Toutes les tables de `devmcp_telemetry` ainsi que le registre technique `T_DEVICEENROLLMENT` portent une date et une signature de création Cowprod. Les connexions applicatives utilisent UTC. Les mesures brutes identifient le collecteur authentifié ou le service qui a écrit le relevé. Les autres écritures techniques utilisent l’identité du service responsable. Les modifications métier conservent leurs signatures et leur historisation.
+- `MTS_DT_SAMPLE` est l’instant du relevé. `MTS_DT_CREATION` est l’instant de sa première insertion sur TouchDeck. Un renvoi ne change ni l’instant de création ni la signature. `HBT_DT_RECEIVED` indique la dernière réception et continue d’évoluer. Le début d’un agrégat et la date de création de son agrégat sont également distincts.
+- Les dates de création inconnues avant la migration restent à `NULL`. Les dates d’ouverture des alertes, des événements du moteur d’alertes et de demande d’enrôlement sont reprises car elles étaient attribuées par le serveur à l’insertion. Les signatures anciennes inconnues restent à `NULL`.
+- Les mesures et observations restent des données techniques, avec la rétention existante et sans historisation des lignes par `historiseTable()`. Les deux nouvelles colonnes Proxmox sont explicitement sélectionnables et sont exclues des listes implicites de colonnes pour conserver la compatibilité avec l’ancienne version lors d’un rollback.
+
 ## Fréquences
 
 Le serveur local et Proxmox échantillonnent avec une cadence cible de dix secondes. Sur les agents, un ordonnanceur dédié permet la même cadence lorsqu’il est installé. L’espace disque et l’inventaire matériel sont vérifiés avec une cadence nominale d’une minute. La page de carte actualise son affichage via SSE toutes les cinq secondes.

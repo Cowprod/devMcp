@@ -42,7 +42,7 @@ try {
     if ($bLocation)
         DeviceLocation::ingest($config,$id,$payload);
     else
-        $result['accepted']=DeviceTelemetry::ingest($config,$id,$payload);
+        $result['accepted']=DeviceTelemetry::ingest($config,$id,$payload,$device);
     echo json_encode($result,JSON_THROW_ON_ERROR);
 } catch (InvalidArgumentException|JsonException) {
     fail(400,'invalid_payload');

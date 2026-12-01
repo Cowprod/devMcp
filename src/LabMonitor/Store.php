@@ -45,18 +45,9 @@ final class Store
             $equipment=getField('EQU_N_ID','T_EQUIPMENT','WHERE '.$current.'='.prepString2Update($key).' FOR UPDATE',$business);
             if (!$equipment) {
                 $equipment=getIdConPdo('T_EQUIPMENT',$field,$key,$business);
-                $before=$_SESSION??null;
-                try {
-                    $_SESSION=['logged'=>'1','sUser'=>$actor];
-                    $name=$machine===null?', EQU_CH_NAME='.prepString2Update($config['local_name']):'';
-                    $business->exec('UPDATE T_EQUIPMENT SET EQU_DT_CREATION=UTC_TIMESTAMP(6), EQU_CH_CREATION='
-                        .prepString2Update(sSignature()).$name.' WHERE EQU_N_ID='.prepNum2Update($equipment));
-                } finally {
-                    if ($before===null)
-                        unset($_SESSION);
-                    else
-                        $_SESSION=$before;
-                }
+                $name=$machine===null?', EQU_CH_NAME='.prepString2Update($config['local_name']):'';
+                $business->exec('UPDATE T_EQUIPMENT SET EQU_DT_CREATION=UTC_TIMESTAMP(6), EQU_CH_CREATION='
+                    .prepString2Update(Inventory::signature($actor)).$name.' WHERE EQU_N_ID='.prepNum2Update($equipment));
             }
             $catalogue=oRs('',__DIR__.'/metricType.sql','',false,'',$business);
             $ids=array_column($catalogue,'MTT_N_ID','MTT_CH_KEY');
@@ -68,7 +59,7 @@ final class Store
                 if (array_diff_key($metrics,$ids)!==[])
                     throw new RuntimeException('Métrique non activée');
             $business->commit();
-            self::recordTelemetry($config,(int)$equipment,$times,$values,$ids,$inventory);
+            self::recordTelemetry($config,(int)$equipment,$times,$values,$ids,$inventory,sActor:$actor);
         } catch (Throwable $e) {
             if ($business->inTransaction())
                 $business->rollBack();
@@ -126,8 +117,9 @@ final class Store
         return [$times,$values];
     }
 
-    public static function recordTelemetry(array $config,int $equipment,array $times,array $values,array $ids,?array $inventory=null,?string $inventoryAt=null,bool $mobile=false,array $aTriggers=[]): void
+    public static function recordTelemetry(array $config,int $equipment,array $times,array $values,array $ids,?array $inventory=null,?string $inventoryAt=null,bool $mobile=false,array $aTriggers=[],string $sActor='service:lab-monitor'): void
     {
+        $sSignature=Inventory::signature($sActor);
         $db=self::connect($config,'telemetry_write');
         $db->beginTransaction();
         try {
@@ -136,39 +128,39 @@ final class Store
                 throw new InvalidArgumentException('Mesure antérieure à la rétention brute');
             $received=$mobile?'GREATEST(HBT_DT_RECEIVED,VALUES(HBT_DT_RECEIVED))'
                 :'IF(VALUES(HBT_DT_SAMPLE)>HBT_DT_SAMPLE,VALUES(HBT_DT_RECEIVED),HBT_DT_RECEIVED)';
-            $row=$db->prepare("INSERT INTO T_HEARTBEAT (HBT_N_EQU_ID,HBT_DT_SAMPLE,HBT_DT_RECEIVED) VALUES (?,?,UTC_TIMESTAMP(6))
+            $row=$db->prepare("INSERT INTO T_HEARTBEAT (HBT_N_EQU_ID,HBT_DT_SAMPLE,HBT_DT_RECEIVED,HBT_CH_CREATION) VALUES (?,?,UTC_TIMESTAMP(6),?)
                 ON DUPLICATE KEY UPDATE HBT_DT_RECEIVED=$received,
                 HBT_DT_SAMPLE=GREATEST(HBT_DT_SAMPLE,VALUES(HBT_DT_SAMPLE))");
-            $row->execute([$equipment,max($times)]);
+            $row->execute([$equipment,max($times),$sSignature]);
             $params=[];
             $placeholders=[];
             ksort($values);
             foreach ($values as $date=>$metrics) {
                 ksort($metrics);
                 foreach ($metrics as $key=>$value) {
-                    $placeholders[]='(?,?,?,?)';
-                    array_push($params,$equipment,$ids[$key],$date,$value);
+                    $placeholders[]='(?,?,?,?,?)';
+                    array_push($params,$equipment,$ids[$key],$date,$value,$sSignature);
                 }
             }
             if ($params!==[]) {
-                $db->prepare('INSERT INTO T_METRICSAMPLE (MTS_N_EQU_ID,MTS_N_MTT_ID,MTS_DT_SAMPLE,MTS_N_VALUE) VALUES '
+                $db->prepare('INSERT INTO T_METRICSAMPLE (MTS_N_EQU_ID,MTS_N_MTT_ID,MTS_DT_SAMPLE,MTS_N_VALUE,MTS_CH_CREATION) VALUES '
                     .implode(',',$placeholders).' ON DUPLICATE KEY UPDATE MTS_N_ID=MTS_N_ID')->execute($params);
                 // Project the persisted samples so a repeated key cannot change an immutable reading.
-                $db->prepare('INSERT INTO T_METRICCURRENT (MTC_N_EQU_ID,MTC_N_MTT_ID,MTC_CH_SERIES,MTC_DT_SAMPLE,MTC_N_VALUE)
-                    SELECT MTS_N_EQU_ID,MTS_N_MTT_ID,MTS_CH_SERIES,MTS_DT_SAMPLE,MTS_N_VALUE FROM T_METRICSAMPLE
+                $db->prepare('INSERT INTO T_METRICCURRENT (MTC_N_EQU_ID,MTC_N_MTT_ID,MTC_CH_SERIES,MTC_DT_SAMPLE,MTC_N_VALUE,MTC_CH_CREATION)
+                    SELECT MTS_N_EQU_ID,MTS_N_MTT_ID,MTS_CH_SERIES,MTS_DT_SAMPLE,MTS_N_VALUE,COALESCE(MTS_CH_CREATION,?) FROM T_METRICSAMPLE
                     WHERE MTS_N_EQU_ID=? AND MTS_DT_SAMPLE BETWEEN ? AND ? ORDER BY MTS_DT_SAMPLE
                     ON DUPLICATE KEY UPDATE MTC_N_VALUE=IF(VALUES(MTC_DT_SAMPLE)>MTC_DT_SAMPLE,VALUES(MTC_N_VALUE),MTC_N_VALUE),
-                    MTC_DT_SAMPLE=GREATEST(MTC_DT_SAMPLE,VALUES(MTC_DT_SAMPLE))')->execute([$equipment,min(array_keys($values)),max(array_keys($values))]);
+                    MTC_DT_SAMPLE=GREATEST(MTC_DT_SAMPLE,VALUES(MTC_DT_SAMPLE))')->execute([$sSignature,$equipment,min(array_keys($values)),max(array_keys($values))]);
             }
             if ($aTriggers!==[]) {
                 $aRows=[];
                 $aParams=[];
                 ksort($aTriggers);
                 foreach ($aTriggers as $sAt=>$sTrigger) {
-                    $aRows[]='(?,?,?)';
-                    array_push($aParams,$equipment,$sAt,$sTrigger);
+                    $aRows[]='(?,?,?,?)';
+                    array_push($aParams,$equipment,$sAt,$sTrigger,$sSignature);
                 }
-                $db->prepare('INSERT INTO T_DEVICECOLLECTION (DCL_N_EQU_ID,DCL_DT_SAMPLE,DCL_CH_TRIGGER) VALUES '
+                $db->prepare('INSERT INTO T_DEVICECOLLECTION (DCL_N_EQU_ID,DCL_DT_SAMPLE,DCL_CH_TRIGGER,DCL_CH_CREATION) VALUES '
                     .implode(',',$aRows).' ON DUPLICATE KEY UPDATE DCL_CH_TRIGGER=DCL_CH_TRIGGER')->execute($aParams);
             }
             if ($inventory!==null)

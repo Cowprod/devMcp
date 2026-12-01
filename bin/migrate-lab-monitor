@@ -33,6 +33,8 @@ try {
         $business->exec(file_get_contents($migrations.'011_device_enrollment.sql'));
         $telemetry->exec(file_get_contents($migrations.'012_device_location.sql'));
         $telemetry->exec(file_get_contents($migrations.'013_device_collection.sql'));
+        $telemetry->exec(file_get_contents($migrations.'014_telemetry_creation_trace.sql'));
+        $business->exec(file_get_contents($migrations.'015_device_enrollment_creation_trace.sql'));
     } finally {
         $business->query("SELECT RELEASE_LOCK('devmcp.lab-monitor.ddl')");
     }
