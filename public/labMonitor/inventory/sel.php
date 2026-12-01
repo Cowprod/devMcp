@@ -55,6 +55,17 @@ if (!isset($aLabSelect)) {
             .' AND PLI_N_EQU_ID=EQU_N_ID AND PLI_N_MID IS NULL AND PLI_DT_SUPPRESSION IS NULL)';
         $scope['plan']=$options['plan'];
     }
+    if ($section==='equipment' && isset($options['excludeEquipment'])) {
+        try {
+            $nExcludedEquipment=Inventory::id($options['excludeEquipment'],'equipment',$key)
+                ??throw new InvalidArgumentException('Équipement indisponible.');
+        } catch (InvalidArgumentException) {
+            http_response_code(400);
+            return;
+        }
+        $where.=' AND EQU_N_ID<>'.prepNum2Update($nExcludedEquipment);
+        $scope['excludeEquipment']=$options['excludeEquipment'];
+    }
     $selected=$options['current']??null;
     if (is_string($options['selected']??null) && strlen($options['selected'])<512) {
         $decoded=decrypt($options['selected'],$key);

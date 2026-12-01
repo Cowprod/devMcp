@@ -47,6 +47,7 @@
         }
         const body=new URLSearchParams({section:form.elements.section.value,item:form.elements.namedItem('item').value,
             csrf:form.elements.csrf.value});
+        if (form.elements.forEquipment) body.set('forEquipment',form.elements.forEquipment.value);
         const snapshots=changed.map(control=>{
             const current=state(control);
             current.last=control.value;

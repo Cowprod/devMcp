@@ -89,6 +89,12 @@ final class Inventory
         return array_column($rows,null,$prefix.'_N_ID');
     }
 
+    public static function equipmentRelations(PDO $oConn, int $nEquipment): array
+    {
+        $aRows=oRs('',__DIR__.'/equipmentRelations.sql','EQU_ID='.prepNum2Update($nEquipment),false,'',$oConn);
+        return array_column($aRows,null,'REL_N_ID');
+    }
+
     public static function zoneTree(array $aZones, ?int $nExcluded = null): array
     {
         $aChildren = [];

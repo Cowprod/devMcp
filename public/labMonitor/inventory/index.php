@@ -11,8 +11,12 @@ use Cowprod\DevMcp\LabMonitor\Inventory;
 
 $sSection=is_string($_GET['section']??null) && isset(Inventory::TABLES[$_GET['section']])?$_GET['section']:'equipment';
 [$sTable,$sPrefix,$sTitle,$aFields]=Inventory::TABLES[$sSection];
+$bRelationScope=$sSection==='relation' && array_key_exists('forEquipment',$_GET);
+$nRelationEquipment=null;
+$aRelationEquipment=[];
+$sEquipmentUrl=null;
+$sRelationEquipmentToken='';
 $oConn=Inventory::connection($aLabConfig,$sLabActor);
-$aRows=Inventory::rows($oConn,$sSection);
 $sKey=$aLabConfig['history_key'];
 function h(mixed $value): string { return htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'); }
 
@@ -25,7 +29,19 @@ if ($bZoneList) {
     return;
 }
 
+$aEquipment=Inventory::rows($oConn,'equipment');
+$aRows=[];
 try {
+    if ($bRelationScope) {
+        $nRelationEquipment=Inventory::id($_GET['forEquipment'],'equipment',$sKey);
+        $aRelationEquipment=$aEquipment[$nRelationEquipment]??throw new InvalidArgumentException('Équipement indisponible.');
+        $sRelationEquipmentToken=$_GET['forEquipment'];
+        $sEquipmentUrl='/lab-monitor/inventory?section=equipment&edit='.urlencode($sRelationEquipmentToken)
+            .($bModal?'&fragment=1':'').'#equipmentRelations';
+        $aRows=Inventory::equipmentRelations($oConn,$nRelationEquipment);
+    } else {
+        $aRows=$sSection==='equipment'?$aEquipment:Inventory::rows($oConn,$sSection);
+    }
     $nId=Inventory::id($_GET['edit']??null,$sSection,$sKey);
     $aItem=$nId===null?[]:($aRows[$nId]??throw new InvalidArgumentException('Fiche indisponible.'));
 } catch (InvalidArgumentException) {
@@ -35,6 +51,8 @@ try {
 }
 $bEdit=http_response_code()!==404 && array_key_exists('edit',$_GET);
 $sBase='/lab-monitor/inventory?section='.urlencode($sSection);
+$bEquipmentEdit=$bEdit && $nId!==null && $sSection==='equipment';
+$bRelationEdit=$bEdit && $bRelationScope;
 $bAutosave=$nId!==null && !in_array($sSection,['plan','planItem','link'],true);
 $bCanArchive=$nId!==null && ($sSection!=='equipment' || ($aItem['EQU_CH_LOCALKEY']===null && $aItem['EQU_CH_MACHINE_ID']===null));
 $sFormId=$bModal?'modalInventoryForm':'inventoryForm';
@@ -54,7 +72,8 @@ if ($bModal) {
         }
     }
 }
-$aEquipment=Inventory::rows($oConn,'equipment');
+if ($sEquipmentUrl!==null)
+    $sBase=$sEquipmentUrl;
 $aSites=Inventory::rows($oConn,'site');
 $aZones=$sSection==='zone'?$aRows:Inventory::rows($oConn,'zone');
 $aZoneTree=Inventory::zoneTree($aZones);
@@ -66,7 +85,21 @@ if ($bEdit && $sSection==='interface' && $nId===null && isset($_GET['equipment']
         $nInterfaceEquipment=Inventory::id($_GET['equipment'],'equipment',$sKey);
     } catch (InvalidArgumentException) {}
 }
-$aPosition=!$bModal && $bEdit && $nId!==null && $sSection==='equipment' ? DeviceLocation::latest($aLabConfig,$nId) : null;
+$aPosition=!$bModal && $bEquipmentEdit ? DeviceLocation::latest($aLabConfig,$nId) : null;
+$sFixedField=null;
+if ($bRelationEdit) {
+    $bOutgoing=$nId===null || (int)$aItem['REL_N_EQU_SOURCE_ID']===$nRelationEquipment;
+    $sFixedField=$bOutgoing?'N_EQU_SOURCE_ID':'N_EQU_TARGET_ID';
+    unset($aFields[$sFixedField]);
+    $sOtherField=$bOutgoing?'N_EQU_TARGET_ID':'N_EQU_SOURCE_ID';
+    $aFields[$sOtherField][0]='Autre équipement';
+    if ($nId===null) {
+        $aFields['N_EQU_OTHER_ID']=$aFields[$sOtherField];
+        unset($aFields[$sOtherField]);
+        $sOtherField='N_EQU_OTHER_ID';
+    }
+    $aFields=[$sOtherField=>$aFields[$sOtherField]]+$aFields;
+}
 if (!$bModal) require dirname(__DIR__).'/top.php';
 ?>
 <?php if (!$bModal): ?>
@@ -74,7 +107,7 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
     <h1 class="h2">Inventaire du Lab</h1>
     <nav class="d-flex flex-wrap gap-2 my-3" aria-label="Rubriques de l’inventaire">
         <?php foreach (Inventory::TABLES as $sName=>[,,$sLabel]): ?>
-            <?php if ($sName==='planItem') continue; ?>
+            <?php if ($sName==='planItem' || (($bEquipmentEdit || $bRelationScope) && $sName==='relation')) continue; ?>
             <a class="btn btn-sm <?= $sName===$sSection?'btn-primary':'btn-secondary' ?>"
                href="/lab-monitor/inventory?section=<?= h($sName) ?>"><?= h($sLabel) ?></a>
         <?php endforeach; ?>
@@ -83,7 +116,7 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
     <?php if ($bEdit): ?>
         <section class="card mb-4">
             <div class="card-body">
-                <h2 class="h5"><?= $nId===null?'Nouvelle fiche':h(Inventory::label($sSection,$aItem)) ?></h2>
+                <h2 class="h5"><?= $bRelationEdit?($nId===null?'Ajouter une relation':'Modifier la relation'):($nId===null?'Nouvelle fiche':h(Inventory::label($sSection,$aItem))) ?></h2>
                 <form id="<?= h($sFormId) ?>" method="post" action="/lab-monitor/inventory/save"
                       <?php if ($bAutosave && $sSection==='zone'): ?>
                           data-zone-list="<?= h($sZoneListId) ?>" data-zone-list-url="<?= h($sZoneBase.'&zoneList=1') ?>"
@@ -92,6 +125,24 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
                     <input type="hidden" name="csrf" value="<?= h($sLabCsrf) ?>">
                     <input type="hidden" name="section" value="<?= h($sSection) ?>">
                     <input type="hidden" name="item" value="<?= h($nId===null?'':Inventory::token($nId,$sSection,$sKey)) ?>">
+                    <?php if ($bRelationEdit): ?>
+                        <input type="hidden" name="forEquipment" value="<?= h($sRelationEquipmentToken) ?>">
+                        <div class="input-group mb-2">
+                            <span class="input-group-text w-25 text-wrap text-start">Équipement</span>
+                            <span class="form-control"><?= h(Inventory::label('equipment',$aRelationEquipment)) ?></span>
+                        </div>
+                        <?php if ($nId===null): ?>
+                            <div class="input-group mb-2">
+                                <label class="input-group-text w-25 text-wrap text-start" for="<?= h($sFormId) ?>Direction">Sens</label>
+                                <select class="form-select" id="<?= h($sFormId) ?>Direction" name="relationDirection">
+                                    <option value="outgoing">De cet équipement vers l’autre</option>
+                                    <option value="incoming">De l’autre vers cet équipement</option>
+                                </select>
+                            </div>
+                        <?php else: ?>
+                            <p><?= $bOutgoing?'De cet équipement vers l’autre':'De l’autre vers cet équipement' ?></p>
+                        <?php endif; ?>
+                    <?php endif; ?>
                     <?php foreach ($aFields as $sField=>[$sLabel,$sMode]): ?>
                         <?php $value=$aItem[$sPrefix.'_'.$sField]??($sField==='CH_NAME'?($aItem['EQU_CH_LABEL']??''):'');
                         if ($nId===null && isset($aModalDefaults[$sPrefix.'_'.$sField]))
@@ -107,6 +158,8 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
                                     <?php $aLabSelect=['section'=>$sMode,'name'=>$sField,'current'=>$value,'context'=>$bModal?'modal':'page'];
                                     if ($sSection==='zone' && $sMode==='zone' && $nId!==null)
                                         $aLabSelect['parentOf']=Inventory::token($nId,'zone',$sKey);
+                                    if ($bRelationEdit && $sMode==='equipment')
+                                        $aLabSelect['excludeEquipment']=$sRelationEquipmentToken;
                                     $oSelectDb=$oConn; require __DIR__.'/sel.php'; ?>
                                 </div>
                             <?php elseif (isset(Inventory::TABLES[$sMode])): ?>
@@ -155,6 +208,7 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
                         <input type="hidden" name="section" value="<?= h($sSection) ?>">
                         <input type="hidden" name="item" value="<?= h(Inventory::token($nId,$sSection,$sKey)) ?>">
                         <input type="hidden" name="archive" value="1">
+                        <?php if ($bRelationEdit): ?><input type="hidden" name="forEquipment" value="<?= h($sRelationEquipmentToken) ?>"><?php endif; ?>
                         <?php if ($bModal): ?><p class="small mb-0" role="status"></p><?php endif; ?>
                     </form>
                 <?php endif; ?>
@@ -182,6 +236,9 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
     <?php elseif (http_response_code()===404): ?>
         <div class="alert alert-warning">Fiche indisponible.</div>
     <?php endif; ?>
+    <?php if ($bEquipmentEdit): ?>
+        <?php require __DIR__.'/equipmentRelations.php'; ?>
+    <?php endif; ?>
     <?php if ($aPosition!==null): ?>
         <section class="card mb-4" aria-labelledby="deviceLocationTitle"><div class="card-body">
             <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
@@ -200,6 +257,7 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
             </dl>
         </div></section>
     <?php endif; ?>
+    <?php if (!$bEquipmentEdit && !$bRelationScope): ?>
     <div class="d-flex justify-content-between align-items-center mb-2">
         <h2 class="h5 mb-0"><?= h($sTitle) ?></h2>
         <a class="btn btn-sm btn-success" data-lab-modal-nav href="<?= h($sBase) ?>&amp;edit="><i class="fa-solid fa-plus me-2"></i>Ajouter</a>
@@ -239,6 +297,7 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
             </tbody>
         </table>
     </div>
+    <?php endif; ?>
     <?php endif; ?>
 <?php if (!$bModal): ?>
 </main>

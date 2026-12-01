@@ -8,6 +8,7 @@ use Cowprod\DevMcp\LabMonitor\Inventory;
 
 $sSection=$_POST['section']??null;
 $sKey=$aLabConfig['history_key'];
+$sReturn='/lab-monitor/inventory';
 $bJson=($_SERVER['HTTP_ACCEPT']??'')==='application/json';
 try {
     if (!is_string($_POST['csrf']??null) || !hash_equals($sLabCsrf,$_POST['csrf'])) {
@@ -21,8 +22,22 @@ try {
     $bArchive=($_POST['archive']??null)==='1';
     if ($bArchive && $nId===null)
         throw new InvalidArgumentException('Fiche indisponible.');
+    $nRelationEquipment=null;
+    $sDirection=null;
+    $aFields=Inventory::TABLES[$sSection][3];
+    if ($sSection==='relation' && array_key_exists('forEquipment',$_POST)) {
+        $nRelationEquipment=Inventory::id($_POST['forEquipment'],'equipment',$sKey)
+            ??throw new InvalidArgumentException('Équipement indisponible.');
+        $sReturn.='?section=equipment&edit='.urlencode($_POST['forEquipment']).'#equipmentRelations';
+        if ($nId===null) {
+            $sDirection=$_POST['relationDirection']??null;
+            if (!in_array($sDirection,['outgoing','incoming'],true))
+                throw new InvalidArgumentException('Choisis le sens de la relation.');
+            $aFields['N_EQU_OTHER_ID']=['Autre équipement','equipment',true];
+        }
+    }
     $aValues=[];
-    foreach (Inventory::TABLES[$sSection][3] as $sField=>[$sLabel,$sMode]) {
+    foreach ($aFields as $sField=>[$sLabel,$sMode]) {
         if (!array_key_exists($sField,$_POST))
             continue;
         if (isset(Inventory::TABLES[$sMode])) {
@@ -36,7 +51,24 @@ try {
             $aValues[$sField]=$_POST[$sField];
         }
     }
-    $nSaved=Inventory::transaction($db,$sLabActor,function () use ($db,$sSection,$nId,$bArchive,$aValues): ?int {
+    $nSaved=Inventory::transaction($db,$sLabActor,function () use ($db,$sSection,$nId,$bArchive,$aValues,$nRelationEquipment,$sDirection): ?int {
+        if ($nRelationEquipment!==null) {
+            if (!isset(Inventory::rows($db,'equipment')[$nRelationEquipment]))
+                throw new InvalidArgumentException('Équipement indisponible.');
+            if ($nId===null) {
+                $nOther=$aValues['N_EQU_OTHER_ID']??null;
+                unset($aValues['N_EQU_OTHER_ID']);
+                $bOutgoing=$sDirection==='outgoing';
+                $aValues['N_EQU_SOURCE_ID']=$bOutgoing?$nRelationEquipment:$nOther;
+                $aValues['N_EQU_TARGET_ID']=$bOutgoing?$nOther:$nRelationEquipment;
+            } else {
+                $aRelation=Inventory::equipmentRelations($db,$nRelationEquipment)[$nId]
+                    ??throw new InvalidArgumentException('Relation indisponible pour cet équipement.');
+                $sFixedField=(int)$aRelation['REL_N_EQU_SOURCE_ID']===$nRelationEquipment
+                    ?'N_EQU_SOURCE_ID':'N_EQU_TARGET_ID';
+                $aValues[$sFixedField]=$nRelationEquipment;
+            }
+        }
         if ($bArchive) {
             Inventory::archive($db,$sSection,$nId);
             return null;
@@ -46,6 +78,10 @@ try {
     if ($bJson) {
         header('Content-Type: application/json; charset=utf-8');
         echo '{"saved":true}';
+        exit;
+    }
+    if ($nRelationEquipment!==null) {
+        header('Location: '.$sReturn,true,303);
         exit;
     }
     $sEdit=$nSaved===null?'':'&edit='.urlencode(Inventory::token($nSaved,$sSection,$sKey));
@@ -67,5 +103,5 @@ if ($bJson) {
     require dirname(__DIR__).'/top.php';
     echo '<main class="container py-4"><div class="alert alert-danger" role="alert">'
         .htmlspecialchars($sMessage,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')
-        .'</div><a href="/lab-monitor/inventory">Retour à l’inventaire</a></main></body></html>';
+        .'</div><a href="'.htmlspecialchars($sReturn,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'">Retour à l’inventaire</a></main></body></html>';
 }
