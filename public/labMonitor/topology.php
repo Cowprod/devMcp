@@ -101,6 +101,13 @@ require __DIR__.'/top.php';
                         <select id="mapDiscoveryDevice" class="form-select"></select>
                         <button id="mapDiscoveryRefresh" type="button" class="btn btn-secondary" aria-label="Actualiser les appareils" title="Actualiser"><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i></button>
                     </div>
+                    <div class="input-group">
+                        <label class="input-group-text" for="mapDiscoveryScope">Afficher</label>
+                        <select id="mapDiscoveryScope" class="form-select" disabled>
+                            <option value="active" selected>Actifs uniquement</option>
+                            <option value="all">Tous les appareils</option>
+                        </select>
+                    </div>
                     <p id="mapDiscoveryInfo" class="small lab-muted mb-0"></p>
                     <fieldset id="mapDiscoveryFields" class="d-grid gap-2" disabled>
                         <div class="input-group">

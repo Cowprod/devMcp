@@ -917,6 +917,7 @@
         const fields = byId('mapDiscoveryFields');
         const status = byId('mapDiscoveryStatus');
         const device = byId('mapDiscoveryDevice');
+        const scope = byId('mapDiscoveryScope');
         const equipment = byId('mapDiscoveryEquipment');
         const type = byId('mapDiscoveryType');
         const name = byId('mapDiscoveryName');
@@ -977,25 +978,40 @@
             updateFields();
         }
 
+        function renderDevices(saved = false, preserveSelection = false) {
+            const previous = device.value;
+            const visible = snapshot.proposals.flatMap((item, index) => {
+                if (scope.value === 'active' && !item.active) return [];
+                const state = item.active ? 'Actif' : 'Inactif';
+                const match = item.matchedByMac ? ' · fiche reconnue' : '';
+                return [{label: item.name + ' · ' + state + match, value: String(index)}];
+            });
+            options(device, visible, 'Choisir un appareil');
+            device.value = visible.some(item => item.value === previous) ? previous : '';
+            if (!preserveSelection || device.value !== previous) selectProposal();
+            const count = visible.length;
+            const total = snapshot.proposals.length;
+            status.textContent = [
+                saved ? 'Enregistré dans l’inventaire.' : '',
+                total === 0 ? 'Aucun appareil détecté.'
+                    : scope.value === 'active' ? number.format(count) + ' sur ' + number.format(total) + ' signalés actifs.'
+                    : number.format(total) + (total === 1 ? ' appareil détecté.' : ' appareils détectés.'),
+            ].filter(Boolean).join(' ');
+        }
+
         async function load(saved = false) {
-            refresh.disabled = device.disabled = fields.disabled = true;
+            refresh.disabled = device.disabled = scope.disabled = fields.disabled = true;
             status.textContent = saved ? 'Enregistré. Actualisation des propositions…' : 'Lecture des appareils détectés…';
             try {
                 snapshot = await request();
                 title.textContent = 'Découverte réseau · ' + snapshot.site;
-                options(device, snapshot.proposals.map((item, index) => ({
-                    label: item.name + (item.matchedByMac ? ' · fiche reconnue' : item.active ? ' · actif' : ''),
-                    value: String(index),
-                })), 'Choisir un appareil');
-                selectProposal();
-                status.textContent = [saved ? 'Enregistré dans l’inventaire.' : '',
-                    snapshot.proposals.length ? number.format(snapshot.proposals.length) + ' appareils détectés.' : 'Aucun appareil détecté.',
-                ].filter(Boolean).join(' ');
+                device.value = '';
+                renderDevices(saved);
             } catch (error) {
                 status.textContent = (saved ? 'Enregistré. ' : '') + error.message;
             } finally {
                 refresh.disabled = false;
-                device.disabled = !snapshot;
+                device.disabled = scope.disabled = !snapshot;
             }
         }
 
@@ -1006,6 +1022,7 @@
         if (new URLSearchParams(window.location.search).get('mode') === 'discovery') open.click();
         refresh.addEventListener('click', () => { void load(); });
         device.addEventListener('change', selectProposal);
+        scope.addEventListener('change', () => renderDevices(false, true));
         equipment.addEventListener('change', updateFields);
         parent.addEventListener('change', () => { port.disabled = !parent.value; });
         form.addEventListener('submit', async event => {
@@ -1015,13 +1032,13 @@
             const body = new URLSearchParams(new FormData(form));
             body.set('observation', item.token);
             body.set('equipment', equipment.value);
-            refresh.disabled = device.disabled = fields.disabled = true;
+            refresh.disabled = device.disabled = scope.disabled = fields.disabled = true;
             status.textContent = 'Enregistrement…';
             try {
                 await request(body);
             } catch (error) {
                 status.textContent = error.message;
-                refresh.disabled = device.disabled = fields.disabled = false;
+                refresh.disabled = device.disabled = scope.disabled = fields.disabled = false;
                 return;
             }
             await load(true);
