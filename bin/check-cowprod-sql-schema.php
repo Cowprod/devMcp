@@ -92,23 +92,39 @@ try {
         }
     }
     $lab = [];
-    $labDdl = dirname(__DIR__).'/database/lab-monitor/001_inventory.sql';
-    if (is_file($labDdl)) {
-        preg_match_all('/CREATE TABLE IF NOT EXISTS (T_[A-Z]+)\s*\(\h*\R(.*?)\R\) ENGINE/s',file_get_contents($labDdl),$labTables,PREG_SET_ORDER);
-        foreach ($labTables as [,$name,$definition]) {
+    $labTables = [];
+    $labDirectory = dirname(__DIR__).'/database/lab-monitor/';
+    if (is_dir($labDirectory)) {
+        foreach (['001_inventory','006_operational_inventory','009_interface_counters','010_brands',
+            '011_device_enrollment','015_device_enrollment_creation_trace'] as $migration) {
+            $ddl = file_get_contents($labDirectory.$migration.'.sql');
+            if ($ddl === false)
+                throw new RuntimeException('Lab migration unavailable');
+            preg_match_all('/CREATE TABLE IF NOT EXISTS (T_[A-Z]+)\s*\(\h*\R(.*?)\R\) ENGINE/s', $ddl, $tables, PREG_SET_ORDER);
+            foreach ($tables as [,$name,$definition]) {
+                preg_match_all('/^\h+([A-Z]{3}_[A-Z0-9_]+)\h+/m', $definition, $columns);
+                $labTables[$name] = $columns[1];
+            }
+            preg_match_all('/^ALTER TABLE (T_[A-Z]+)\b([^;]+);/m', $ddl, $alterations, PREG_SET_ORDER);
+            foreach ($alterations as [,$name,$definition]) {
+                preg_match_all('/^\h*ADD COLUMN IF NOT EXISTS ([A-Z]{3}_[A-Z0-9_]+)\b/m', $definition, $columns);
+                $labTables[$name] = array_unique(array_merge($labTables[$name], $columns[1]));
+            }
+        }
+        foreach ($labTables as $name=>$expectedColumns) {
             $key = strtolower($name);
             if (isset($known[$key]))
                 throw new RuntimeException('Lab table conflicts with the devMCP schema');
             $known[$key] = true;
             if (!isset($objects[$key]))
                 continue;
-            preg_match_all('/^\h+([A-Z]{3}_[A-Z0-9_]+)\h+/m',$definition,$labColumns);
             $lab[] = $name;
-            if (array_diff($labColumns[1],$actual[$key]) || array_diff($actual[$key],$labColumns[1])
-                || $objects[$key]['TABLE_TYPE']!=='BASE TABLE' || $objects[$key]['ENGINE']!=='InnoDB')
-                $issues[$name] = 'Lab Monitor schema differs from its migration';
+            $missing = array_values(array_diff($expectedColumns, $actual[$key]));
+            $extra = array_values(array_diff($actual[$key], $expectedColumns));
+            if ($missing || $extra || $objects[$key]['TABLE_TYPE'] !== 'BASE TABLE' || $objects[$key]['ENGINE'] !== 'InnoDB')
+                $issues[$name] = ['missing'=>$missing,'extra'=>$extra,'object_type'=>$objects[$key]['TABLE_TYPE'],'engine'=>$objects[$key]['ENGINE']];
         }
-        if ($lab!==[] && count($lab)!==count($labTables))
+        if ($lab !== [] && count($lab) !== count($labTables))
             $issues['lab_monitor'] = 'Incomplete business schema';
     }
     foreach ($inventory as $object) {
