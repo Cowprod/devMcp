@@ -96,7 +96,7 @@ try {
     $labDirectory = dirname(__DIR__).'/database/lab-monitor/';
     if (is_dir($labDirectory)) {
         foreach (['001_inventory','006_operational_inventory','009_interface_counters','010_brands',
-            '011_device_enrollment','015_device_enrollment_creation_trace'] as $migration) {
+            '011_device_enrollment','015_device_enrollment_creation_trace','017_distributed_structure'] as $migration) {
             $ddl = file_get_contents($labDirectory.$migration.'.sql');
             if ($ddl === false)
                 throw new RuntimeException('Lab migration unavailable');
@@ -107,6 +107,8 @@ try {
             }
             preg_match_all('/^ALTER TABLE (T_[A-Z]+)\b([^;]+);/m', $ddl, $alterations, PREG_SET_ORDER);
             foreach ($alterations as [,$name,$definition]) {
+                if (!isset($labTables[$name]))
+                    continue;
                 preg_match_all('/^\h*ADD COLUMN IF NOT EXISTS ([A-Z]{3}_[A-Z0-9_]+)\b/m', $definition, $columns);
                 $labTables[$name] = array_unique(array_merge($labTables[$name], $columns[1]));
             }

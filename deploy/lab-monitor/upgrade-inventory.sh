@@ -44,6 +44,16 @@ if ! mariadb -NB -e "SHOW COLUMNS FROM T_METRICSAMPLE LIKE 'MTS_DT_CREATION'" de
 fi
 mariadb devmcp_telemetry < "$stage/database/lab-monitor/014_telemetry_creation_trace.sql"
 mariadb devmcp_distributed < "$stage/database/lab-monitor/015_device_enrollment_creation_trace.sql"
+if ! mariadb -NB -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='devmcp_telemetry' AND COLUMN_NAME REGEXP '^[A-Z]{3}_(N_MID|DT_SUPPRESSION|CH_SUPPRESSION)$' AND BINARY TABLE_NAME LIKE 'T\_%'" | grep -qx 36; then
+    mariadb-dump --single-transaction --quick devmcp_telemetry | gzip -c > "$backup/telemetry-before-structure.sql.gz"
+    gzip -t "$backup/telemetry-before-structure.sql.gz"
+fi
+if ! mariadb -NB -e "SHOW COLUMNS FROM T_PROJECTREGISTRYSTATE LIKE 'PRS_N_MID'" devmcp_distributed | grep -q '^PRS_N_MID'; then
+    mariadb-dump --single-transaction --quick devmcp_distributed T_PROJECTREGISTRYSTATE | gzip -c > "$backup/project-registry-state.sql.gz"
+    gzip -t "$backup/project-registry-state.sql.gz"
+fi
+mariadb devmcp_telemetry < "$stage/database/lab-monitor/016_telemetry_structure.sql"
+mariadb devmcp_distributed < "$stage/database/lab-monitor/017_distributed_structure.sql"
 if test -f /etc/devmcp-lab-retention.php; then
     mariadb -e "GRANT SELECT, DELETE ON devmcp_telemetry.T_DEVICECOLLECTION TO 'devmcp_lab_retention'@'localhost'"
 fi

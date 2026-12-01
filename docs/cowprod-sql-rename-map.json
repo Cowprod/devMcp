@@ -666,7 +666,10 @@
       "PRS_N_ID",
       "PRS_BL_READY",
       "PRS_DT_CREATION",
-      "PRS_CH_CREATION"
+      "PRS_CH_CREATION",
+      "PRS_N_MID",
+      "PRS_DT_SUPPRESSION",
+      "PRS_CH_SUPPRESSION"
     ]
   },
   {
