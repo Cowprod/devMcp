@@ -45,8 +45,9 @@ try {
         $old = $table['old'];
         $target = strtolower($table['target']);
         $known[$old] = $known[$target] = true;
-        if (isset($table['archive']))
-            $known[$table['archive']] = true;
+        $archive = $table['archive'] ?? $old;
+        $retired = 'del_'.$archive;
+        $known[$archive] = $known[$retired] = true;
 
         $active = isset($table['active_config']) && array_key_exists($table['active_config'], $distributed);
         foreach ($table['active_views'] ?? [] as $view) {
@@ -55,7 +56,7 @@ try {
             if ($active && ($objects[$viewKey]['TABLE_TYPE'] ?? null) !== 'VIEW')
                 $issues[$view] = 'Missing compatibility view';
         }
-        $previous = $actual[$old] ?? [];
+        $previous = $actual[$old] ?? ($active ? ($actual[$retired] ?? []) : []);
         $prepared = $actual[$target] ?? [];
         $states[$old] = $active ? 'active' : ($prepared === [] ? 'legacy' : 'prepared');
 
@@ -69,11 +70,11 @@ try {
         if (isset($table['archive']) && isset($objects[$old])) {
             $expectedType = $active ? 'VIEW' : 'BASE TABLE';
             if ($objects[$old]['TABLE_TYPE'] !== $expectedType
-                || ($active && ($objects[$table['archive']]['TABLE_TYPE'] ?? null) !== 'BASE TABLE')) {
+                || ($active && ($objects[$archive]['TABLE_TYPE'] ?? $objects[$retired]['TABLE_TYPE'] ?? null) !== 'BASE TABLE')) {
                 $issues[$old]['object_type'] = [
                     'expected'=>$expectedType,
                     'found'=>$objects[$old]['TABLE_TYPE'],
-                    'archive_found'=>isset($objects[$table['archive']]),
+                    'archive_found'=>isset($objects[$archive]) || isset($objects[$retired]),
                 ];
             }
         }
@@ -117,7 +118,8 @@ try {
     $report = [
         'ok'=>$issues === [],
         'tables_expected'=>count($map),
-        'tables_found'=>count(array_intersect(array_column($map, 'old'), array_keys($actual))),
+        'tables_found'=>count(array_filter($map,static fn(array $table): bool=>
+            isset($actual[$table['old']]) || isset($actual['del_'.($table['archive']??$table['old'])]))),
         'schema_objects'=>count($inventory),
         'states'=>$states,
         'lab_monitor_tables'=>$lab,

@@ -137,3 +137,9 @@ Comparer les comptes et les relations sur une restauration isolée et
 vérifier une installation vierge et une mise à jour. Répéter un retour
 arrière avec des écritures effectuées après bascule avant de modifier la
 production.
+
+## Archivage des anciennes tables physiques
+
+La migration `20261201_archive_cowprod_tables.sql` préfixe par `DEL_` les anciennes tables conservées depuis les bascules. Elle s’applique après activation des catalogues Cowprod dans la configuration des consommateurs. Les vues de compatibilité gardent leur nom historique. La migration ne supprime aucune ligne et n’est pas appliquée au démarrage ou à l’auto-update.
+
+Les commandes historiques de retour arrière utilisent les anciens noms d’archive. Avant de les lancer, restaurer les noms à l’aide du SQL inverse de l’archivage, après vérification de l’absence de conflit. Le SQL inverse s’obtient en échangeant les noms de gauche et de droite dans le `RENAME TABLE`. Pour les modèles, les thèmes et les runtimes, suivre ensuite la procédure de retour arrière du catalogue, qui resynchronise les tables avant la bascule. Conserver la sauvegarde et le SQL inverse avec la preuve d’exécution.

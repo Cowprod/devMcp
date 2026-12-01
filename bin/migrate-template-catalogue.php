@@ -49,21 +49,23 @@ try {
         echo "COWPROD_TEMPLATES_RUNTIME_OK\n";
     }
 
-    $migrationPath = dirname(__DIR__) . '/migrations/20261126_template_catalogue.sql';
-    $migration = file_get_contents($migrationPath);
-    if (!is_string($migration) || trim($migration) === '') {
-        throw new RuntimeException('Migration des templates introuvable');
-    }
-    foreach (preg_split('/;\\s*(?:\\r?\\n|$)/', $migration) ?: [] as $statement) {
-        if (trim($statement) !== '') {
-            $db->exec($statement);
+    if (!array_key_exists('cowprod_templates', $distributed)) {
+        $migrationPath = dirname(__DIR__) . '/migrations/20261126_template_catalogue.sql';
+        $migration = file_get_contents($migrationPath);
+        if (!is_string($migration) || trim($migration) === '') {
+            throw new RuntimeException('Migration des templates introuvable');
         }
+        foreach (preg_split('/;\\s*(?:\\r?\\n|$)/', $migration) ?: [] as $statement) {
+            if (trim($statement) !== '') {
+                $db->exec($statement);
+            }
+        }
+        $db->query('SELECT project_id, template_id, source_sha, applied_sha FROM dm_project_template LIMIT 0');
+        // A successful DDL statement alone is insufficient if an incompatible
+        // table already existed: prove the expected columns are readable.
+        $db->query('SELECT id, name, project_type, source_project, repository, is_default FROM dm_template LIMIT 0');
+        echo "TEMPLATES_MIGRATION_OK\n";
     }
-    $db->query('SELECT project_id, template_id, source_sha, applied_sha FROM dm_project_template LIMIT 0');
-    // A successful DDL statement alone is insufficient if an incompatible
-    // table already existed: prove the expected columns are readable.
-    $db->query('SELECT id, name, project_type, source_project, repository, is_default FROM dm_template LIMIT 0');
-    echo "TEMPLATES_MIGRATION_OK\n";
     // Fixed read-only diagnostic, executed by the existing root updater.
     // Publish only schema metadata, never credentials or table contents.
     $lines = [];
