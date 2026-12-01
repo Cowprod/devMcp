@@ -907,6 +907,128 @@
     const adaptLegend=()=>{byId('mapLegendBox').open=!compactScreen.matches;};
     compactScreen.addEventListener('change',adaptLegend);
     adaptLegend();
+    function setupDiscovery() {
+        const open = byId('mapDiscover');
+        if (!open) return;
+        const endpoint = '/lab-monitor/topology/discovery';
+        const dialog = byId('mapDiscovery');
+        const title = byId('mapDiscoveryTitle');
+        const form = byId('mapDiscoveryForm');
+        const fields = byId('mapDiscoveryFields');
+        const status = byId('mapDiscoveryStatus');
+        const device = byId('mapDiscoveryDevice');
+        const equipment = byId('mapDiscoveryEquipment');
+        const type = byId('mapDiscoveryType');
+        const name = byId('mapDiscoveryName');
+        const parent = byId('mapDiscoveryParent');
+        const port = byId('mapDiscoveryPort');
+        const refresh = byId('mapDiscoveryRefresh');
+        let snapshot;
+        const proposal = () => device.value === '' ? null : snapshot?.proposals[Number(device.value)];
+        const options = (select, items, placeholder) => {
+            select.replaceChildren(new Option(placeholder, ''), ...items.map(item => new Option(item.label, item.value)));
+        };
+
+        async function request(body) {
+            const response = await fetch(endpoint, {method: body ? 'POST' : 'GET', body,
+                headers: {Accept: 'application/json'}});
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Découverte réseau indisponible.');
+            return result;
+        }
+
+        function updateFields() {
+            const creating = !equipment.value;
+            byId('mapDiscoveryNew').classList.toggle('d-none', !creating);
+            name.disabled = type.disabled = !creating;
+            const item = proposal();
+            const currentParent = equipment.value === item?.match ? item.parent || '' : '';
+            port.value = equipment.value === item?.match ? item.port || '' : '';
+            options(parent, snapshot.network.filter(option => option.value !== equipment.value), 'Laisser sans ajout de liaison');
+            parent.value = currentParent;
+            if (parent.selectedIndex === -1) parent.value = '';
+            port.disabled = !parent.value;
+            const linkMessages = {
+                interface: 'Liaison proposée d’après l’interface enregistrée.',
+                inventory: 'Liaison proposée d’après une connexion physique de l’inventaire.',
+            };
+            byId('mapDiscoveryLinkInfo').textContent = currentParent
+                ? linkMessages[item.linkSource]
+                : 'Renseigne le switch et le port si tu les connais.';
+        }
+
+        function selectProposal() {
+            const item = proposal();
+            fields.disabled = !item || item.conflict;
+            byId('mapDiscoveryInfo').textContent = item ? [
+                item.active ? 'Actif' : 'Connu de la Freebox',
+                item.vendor, ...item.addresses, item.mac,
+                item.conflict ? 'Adresse MAC associée à plusieurs interfaces ou à un autre site.'
+                    : item.matchedByMac ? 'Fiche reconnue par son adresse MAC.'
+                    : item.match ? 'Fiche proposée d’après son nom.' : '',
+            ].filter(Boolean).join(' · ') : '';
+            if (!item || item.conflict) return;
+            options(equipment, snapshot.equipment, 'Créer une fiche');
+            equipment.value = item.match || '';
+            equipment.disabled = item.matchedByMac;
+            options(type, snapshot.types, 'À préciser');
+            type.value = item.type || '';
+            name.value = item.name;
+            updateFields();
+        }
+
+        async function load(saved = false) {
+            refresh.disabled = device.disabled = fields.disabled = true;
+            status.textContent = saved ? 'Enregistré. Actualisation des propositions…' : 'Lecture des appareils détectés…';
+            try {
+                snapshot = await request();
+                title.textContent = 'Découverte réseau · ' + snapshot.site;
+                options(device, snapshot.proposals.map((item, index) => ({
+                    label: item.name + (item.matchedByMac ? ' · fiche reconnue' : item.active ? ' · actif' : ''),
+                    value: String(index),
+                })), 'Choisir un appareil');
+                selectProposal();
+                status.textContent = [saved ? 'Enregistré dans l’inventaire.' : '',
+                    snapshot.proposals.length ? number.format(snapshot.proposals.length) + ' appareils détectés.' : 'Aucun appareil détecté.',
+                ].filter(Boolean).join(' ');
+            } catch (error) {
+                status.textContent = (saved ? 'Enregistré. ' : '') + error.message;
+            } finally {
+                refresh.disabled = false;
+                device.disabled = !snapshot;
+            }
+        }
+
+        open.addEventListener('click', () => {
+            dialog.showModal();
+            if (!snapshot && !refresh.disabled) void load();
+        });
+        refresh.addEventListener('click', () => { void load(); });
+        device.addEventListener('change', selectProposal);
+        equipment.addEventListener('change', updateFields);
+        parent.addEventListener('change', () => { port.disabled = !parent.value; });
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            const item = proposal();
+            if (!item || fields.disabled) return;
+            const body = new URLSearchParams(new FormData(form));
+            body.set('observation', item.token);
+            body.set('equipment', equipment.value);
+            refresh.disabled = device.disabled = fields.disabled = true;
+            status.textContent = 'Enregistrement…';
+            try {
+                await request(body);
+            } catch (error) {
+                status.textContent = error.message;
+                refresh.disabled = device.disabled = fields.disabled = false;
+                return;
+            }
+            await load(true);
+        });
+    }
+
+    setupDiscovery();
+
     const stream=new EventSource('/lab-monitor/topology/stream');
     stream.onmessage=event=>{
         data=JSON.parse(event.data);

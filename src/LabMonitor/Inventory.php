@@ -30,6 +30,7 @@ final class Inventory
         ]],
         'interface' => ['T_INTERFACE', 'INT', 'Interfaces réseau', [
             'N_EQU_ID'=>['Équipement','equipment',true], 'CH_NAME'=>['Interface du NAS ou de l’équipement','required'],
+            'CH_MAC'=>['Adresse MAC','macAddress'],
             'CH_COUNTERSOURCE'=>['Source prévue du débit','counterSource'],
             'N_EQU_SWITCH_ID'=>['Switch ou routeur','equipment'], 'CH_SWITCHPORT'=>['Port du switch','switchPort'],
         ]],
@@ -139,6 +140,15 @@ final class Inventory
         return (int)$id[1];
     }
 
+    public static function mac(mixed $value): ?string
+    {
+        if (!is_string($value))
+            return null;
+        $mac=strtolower(trim($value));
+        return preg_match('/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/D',$mac) && !(hexdec(substr($mac,0,2))&1)
+            && $mac!=='00:00:00:00:00:00' ? $mac : null;
+    }
+
     public static function label(string $section,array $row): string
     {
         $prefix=self::TABLES[$section][1];
@@ -212,6 +222,13 @@ final class Inventory
                     || !in_array(strtolower(parse_url($value,PHP_URL_SCHEME)),['http','https'],true)
                     || parse_url($value,PHP_URL_USER)!==null)
                     throw new InvalidArgumentException('URL HTTP ou HTTPS sans identifiants requise.');
+            } elseif ($mode==='macAddress') {
+                if (array_key_exists($field,$values)) {
+                    $mac=self::mac($value);
+                    if ($value!==null && $value!=='' && $mac===null)
+                        throw new InvalidArgumentException('Adresse MAC invalide.');
+                    $value=$mac;
+                }
             } elseif ($mode==='switchPort') {
                 if ($value==='') $value=null;
                 if ($value!==null && (!is_string($value) || !preg_match('~^[A-Za-z0-9 _.:/-]{1,64}$~D',$value)))

@@ -27,6 +27,7 @@ if ($bLabStream) {
 }
 $initial=Topology::snapshot($aLabConfig,$tokens);
 header('Content-Security-Policy: default-src \'self\'; style-src \'self\'; img-src \'self\' data:; script-src \'self\'; connect-src \'self\'; object-src \'none\'; frame-ancestors \'none\'');
+$bDiscovery=!$bLabReadOnly && is_readable('/etc/devmcp-admin/lab-monitor-discovery.php');
 require __DIR__.'/top.php';
 ?>
 <main class="container-fluid lab-topology px-3 px-xl-4 py-3">
@@ -74,12 +75,61 @@ require __DIR__.'/top.php';
         <section class="lab-map-area lab-panel" aria-label="Carte des équipements">
             <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
                 <h2 class="lab-panel-title mb-0">Topologie et flux</h2>
+                <?php if ($bDiscovery): ?>
+                <button id="mapDiscover" type="button" class="btn btn-success btn-sm"><i class="fa-solid fa-network-wired me-1" aria-hidden="true"></i> Découverte réseau</button>
+                <?php endif; ?>
                 <div class="btn-group btn-group-sm" role="group" aria-label="Zoom">
                     <button id="mapZoomOut" type="button" class="btn btn-secondary" aria-label="Réduire">−</button>
                     <button id="mapRecenter" type="button" class="btn btn-secondary">Recentrer</button>
                     <button id="mapZoomIn" type="button" class="btn btn-secondary" aria-label="Agrandir">+</button>
                 </div>
             </div>
+            <?php if ($bDiscovery): ?>
+            <dialog id="mapDiscovery" class="lab-preferences" aria-labelledby="mapDiscoveryTitle">
+                <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                    <h2 id="mapDiscoveryTitle" class="h5 mb-0">Découverte réseau</h2>
+                    <form method="dialog"><button class="btn btn-secondary btn-sm">Fermer</button></form>
+                </div>
+                <p id="mapDiscoveryStatus" class="small" role="status"></p>
+                <form id="mapDiscoveryForm" class="d-grid gap-2">
+                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($sLabCsrf,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
+                    <div class="input-group">
+                        <label class="input-group-text" for="mapDiscoveryDevice">Appareil</label>
+                        <select id="mapDiscoveryDevice" class="form-select"></select>
+                        <button id="mapDiscoveryRefresh" type="button" class="btn btn-secondary" aria-label="Actualiser les appareils" title="Actualiser"><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i></button>
+                    </div>
+                    <p id="mapDiscoveryInfo" class="small lab-muted mb-0"></p>
+                    <fieldset id="mapDiscoveryFields" class="d-grid gap-2" disabled>
+                        <div class="input-group">
+                            <label class="input-group-text" for="mapDiscoveryEquipment">Fiche</label>
+                            <select class="form-select" id="mapDiscoveryEquipment" name="equipment"></select>
+                        </div>
+                        <div id="mapDiscoveryNew" class="d-grid gap-2">
+                            <div class="input-group">
+                                <label class="input-group-text" for="mapDiscoveryName">Nom</label>
+                                <input class="form-control" id="mapDiscoveryName" name="name" maxlength="255" required>
+                            </div>
+                            <div class="input-group">
+                                <label class="input-group-text" for="mapDiscoveryType">Type</label>
+                                <select class="form-select" id="mapDiscoveryType" name="type"></select>
+                            </div>
+                        </div>
+                        <div class="input-group">
+                            <label class="input-group-text" for="mapDiscoveryParent">Switch ou routeur</label>
+                            <select class="form-select" id="mapDiscoveryParent" name="parent"></select>
+                        </div>
+                        <div class="input-group">
+                            <label class="input-group-text" for="mapDiscoveryPort">Port</label>
+                            <input class="form-control" id="mapDiscoveryPort" name="port" maxlength="64">
+                        </div>
+                        <p id="mapDiscoveryLinkInfo" class="small lab-muted mb-0"></p>
+                        <div class="d-flex justify-content-end">
+                            <button id="mapDiscoveryApply" class="btn btn-success">Valider la proposition</button>
+                        </div>
+                    </fieldset>
+                </form>
+            </dialog>
+            <?php endif; ?>
             <div class="lab-controls mb-2">
                 <div class="btn-group btn-group-sm lab-flow-buttons" role="group" aria-label="Flux affichés">
                     <button type="button" class="btn btn-secondary" data-layer="overview">Tous</button>
