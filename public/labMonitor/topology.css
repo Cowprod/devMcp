@@ -251,3 +251,6 @@
 
 .lab-chip-stale { opacity:.82; }
 .lab-chip-stale .fa-clock { font-size:.56rem; }
+
+.lab-volume-heading { grid-column:1 / -1; margin:0; }
+.lab-volume-gauges .lab-gauge-label { overflow-wrap:anywhere; min-width:0; max-width:100%; }

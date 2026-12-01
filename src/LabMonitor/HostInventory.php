@@ -45,6 +45,20 @@ final class HostInventory
             }
             $facts['gpus'][]=$gpu;
         }
+        if (array_key_exists('volumes',$input)) {
+            $volumes=[];
+            foreach (self::rows($input,'volumes',24) as $row) {
+                if (!is_array($row) || !is_int($row['total']??null) || !is_int($row['free']??null)
+                    || $row['total']<=0 || $row['total']>9_007_199_254_740_991 || $row['free']<0 || $row['free']>$row['total'])
+                    throw new InvalidArgumentException('Capacité de volume invalide');
+                $mount=self::label($row['mount']??null,512);
+                if (!str_starts_with($mount,'/') || isset($volumes[$mount]))
+                    throw new InvalidArgumentException('Point de montage invalide');
+                $volumes[$mount]=['mount'=>$mount,'label'=>self::label($row['label']??null,180),
+                    'total'=>$row['total'],'free'=>$row['free']];
+            }
+            $facts['volumes']=array_values($volumes);
+        }
         $facts['devices']=[];
         foreach (self::rows($input,'devices',32) as $row) {
             if (!is_array($row) || !in_array($row['type']??null,['USB','Android'],true))

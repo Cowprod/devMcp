@@ -176,6 +176,15 @@
         return free?{value:100-free.value,at:free.at}:null;
     }
 
+    function volumeReadings(item) {
+        const host=item.machine?.host;
+        return (host?.facts.volumes??[]).map(volume=>[
+            volume.mount==='/'?'Disque système':volume.mount,
+            'hard-drive',{value:100*(1-volume.free/volume.total),at:host.at},'disk','%',
+            gib(volume.free)+' libres sur '+gib(volume.total),
+        ]);
+    }
+
     function deviceReadings(item) {
         const metrics=item.machine?.metrics??{};
         const battery=metrics.battery_percent??(item.adb?.battery==null?null:{value:item.adb.battery,at:item.adb.at});
@@ -191,7 +200,7 @@
         return [
             ['CPU','microchip',metrics.cpu_percent,'cpu'],
             ['RAM utilisée','memory',percentageReading(metrics.memory_used,metrics.memory_total),'ram'],
-            ['Stockage utilisé','hard-drive',storageReading(metrics),'disk'],
+            ...(volumeReadings(item).length?[]:[['Disque système','hard-drive',storageReading(metrics),'disk']]),
             ['GPU','display',metrics.gpu_percent,'purple'],
             ['Temp. max','temperature-half',metrics.temp_celsius,'red','°C'],
         ].filter(([, , reading])=>Number.isFinite(reading?.value));
@@ -204,10 +213,10 @@
 
     function equipmentGauges(readings) {
         const block=element('div','lab-gauges lab-equipment-gauges');
-        for (const [label,graphic,reading,tone,unit='%'] of readings) {
+        for (const [label,graphic,reading,tone,unit='%',caption] of readings) {
             const at=date(reading.at);
             const stale=staleReading(reading.at);
-            const card=gauge(label,graphic,reading.value,0,tone,unit,stale?'Dernier relevé':'Relevé récent');
+            const card=gauge(label,graphic,reading.value,0,tone,unit,caption?(stale?caption+' · Dernier relevé':caption):(stale?'Dernier relevé':'Relevé récent'));
             if (Number.isFinite(at)) {
                 card.title='Mesuré le '+time(reading.at);
                 card.querySelector('[role=meter]').setAttribute('aria-description',card.title);
@@ -370,8 +379,13 @@
         technical.append(element('summary','small','Détails techniques'),fields,related);
         const readings=item.deviceReporting||item.adb?deviceReadings(item):machineReadings(item);
         const meters=equipmentGauges(readings);
+        const volumeMeters=item.deviceReporting||item.adb?null:equipmentGauges(volumeReadings(item));
+        if (volumeMeters) {
+            volumeMeters.classList.add('lab-volume-gauges');
+            volumeMeters.prepend(element('h3','h6 lab-volume-heading','Volumes de stockage'));
+        }
         const currentJob=currentJobPanel(runningJobs(item.id));
-        details.replaceChildren(title,...[currentJob,meters].filter(Boolean),technical,links);
+        details.replaceChildren(title,...[currentJob,meters,volumeMeters].filter(Boolean),technical,links);
     }
 
     function card(item,children) {
@@ -705,7 +719,7 @@
         for (const [label,graphic,measure,tone,unit] of [
             ['CPU','microchip',item=>recent(item,'cpu_percent'),'cpu','%'],
             ['RAM','memory',item=>percent(recent(item,'memory_used'),recent(item,'memory_total')),'ram','%'],
-            ['Disque','hard-drive',usedDisk,'disk','%'],
+            ['Disque système','hard-drive',usedDisk,'disk','%'],
             ['GPU','display',gpuUsage,'purple','%'],
             ['Temp. max','temperature-half',temperature,'red','°C'],
         ]) {
@@ -735,7 +749,7 @@
         const items=devicesForSite().filter(item=>item.machine);
         const table=element('table','lab-metrics-table');
         const head=element('thead',''), headers=element('tr','');
-        for (const label of ['Machine','CPU','RAM','GPU','Disque','Temp.']) headers.append(element('th','',label));
+        for (const label of ['Machine','CPU','RAM','GPU','Disque système','Temp.']) headers.append(element('th','',label));
         head.append(headers);
         const body=element('tbody','');
         for (const item of items) {

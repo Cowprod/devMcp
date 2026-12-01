@@ -102,7 +102,7 @@ final class HardwareSampler
     public static function read(): array
     {
         $facts=['os'=>PHP_OS_FAMILY.' '.php_uname('r'),'architecture'=>php_uname('m'),
-            'addresses'=>[],'temperatures'=>[],'gpus'=>[],'devices'=>[]];
+            'addresses'=>[],'temperatures'=>[],'gpus'=>[],'devices'=>[],'volumes'=>self::volumes()];
         if (PHP_OS_FAMILY==='Linux') {
             $release=@file_get_contents('/etc/os-release');
             if (preg_match('/^PRETTY_NAME=(.+)$/m',(string)$release,$match))
@@ -169,6 +169,60 @@ final class HardwareSampler
         }
         unset($entry);
         return $facts;
+    }
+
+    private static function volumes(): array
+    {
+        $mounts=['/'=>'Racine'];
+        if (PHP_OS_FAMILY==='Linux') {
+            $entries=[];
+            $root=null;
+            foreach (@file('/proc/self/mountinfo',FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+                [$left,$right]=explode(' - ',$line,2);
+                $mount=stripcslashes(explode(' ',$left)[4]);
+                [$type,$source]=explode(' ',$right,3);
+                $source=stripcslashes($source);
+                if ($mount==='/')
+                    $root=$source;
+                if ($mount==='/boot' || str_starts_with($mount,'/boot/')
+                    || str_starts_with($source,'/dev/loop') || in_array($type,['iso9660','udf','squashfs'],true)
+                    || (!str_starts_with($source,'/dev/') && $type!=='zfs'))
+                    continue;
+                $entries[$mount]=$source;
+            }
+            $seen=$root===null?[]:[$root=>true];
+            // Prefer a primary mount over a nested view of the same volume.
+            uksort($entries,static fn(string $a,string $b): int=>strlen($a)<=>strlen($b) ?: strcmp($a,$b));
+            foreach ($entries as $mount=>$source) {
+                if (isset($seen[$source]))
+                    continue;
+                $mounts[$mount]=basename($mount);
+                $seen[$source]=true;
+            }
+        } elseif (PHP_OS_FAMILY==='Darwin') {
+            $mounts['/']='Stockage interne';
+            // The APFS system and data volumes share internal capacity. External
+            // volumes are mounted under /Volumes by macOS.
+            $output=(string)shell_exec('LC_ALL=C /bin/df -kPl 2>/dev/null');
+            foreach (explode("\n",$output) as $line) {
+                if (preg_match('~^/dev/disk[0-9s]+\s+\d+\s+\d+\s+\d+\s+\d+%\s+(/Volumes/.+)$~D',$line,$match)
+                    && $match[1]!=='/Volumes/Recovery')
+                    $mounts[$match[1]]=basename($match[1]);
+            }
+        }
+        $volumes=[];
+        foreach ($mounts as $mount=>$label) {
+            if (strlen($mount)>512 || strlen($label)>180 || !preg_match('//u',$mount) || !preg_match('//u',$label)
+                || preg_match('/[\x00-\x1f\x7f]/',$mount))
+                continue;
+            $total=@disk_total_space($mount);
+            $free=@disk_free_space($mount);
+            if ($total!==false && $free!==false && $total>0 && $free>=0 && $free<=$total)
+                $volumes[]=['mount'=>$mount,'label'=>$label,'total'=>(int)$total,'free'=>(int)$free];
+            if (count($volumes)===24)
+                break;
+        }
+        return $volumes;
     }
 
     public static function metrics(): array
