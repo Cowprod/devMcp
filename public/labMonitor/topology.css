@@ -20,8 +20,7 @@
     --muted:#adc0d8;
     --widget-gap:12px;
     color:#edf4ff;
-    max-width:1860px;
-    padding-inline:clamp(12px,2vw,32px)!important;
+    padding-inline:clamp(12px,1vw,20px)!important;
     padding-block:12px!important;
 }
 .lab-topology h1,.lab-topology h2,.lab-topology h3 { color:inherit; }
@@ -30,21 +29,24 @@
 .lab-summary,.lab-layout,.lab-sites,.lab-left,.lab-side { display:grid; gap:var(--widget-gap); align-content:start; }
 .lab-summary { grid-template-columns:repeat(6,minmax(0,1fr)); margin-bottom:var(--widget-gap); }
 .lab-heading { margin-bottom:12px; }
-.lab-layout { grid-template-columns:minmax(175px,.8fr) minmax(0,2.7fr) minmax(245px,1fr);
-    grid-template-areas:"sites map detail" "sites machines detail" "sites activity detail"; align-items:start; }
-.lab-layout.details-first { grid-template-columns:minmax(245px,1fr) minmax(0,2.7fr) minmax(175px,.8fr);
-    grid-template-areas:"detail map sites" "detail machines sites" "detail activity sites"; }
-.lab-layout.no-sites { grid-template-columns:minmax(0,2.7fr) minmax(245px,1fr);
-    grid-template-areas:"map detail" "machines detail" "activity detail"; }
-.lab-layout.no-side { grid-template-columns:minmax(175px,.8fr) minmax(0,2.7fr);
-    grid-template-areas:"sites map" "sites machines" "sites activity"; }
-.lab-layout.no-sites.no-side { grid-template-columns:minmax(0,1fr); grid-template-areas:"map" "machines" "activity"; }
-.lab-layout:has(#mapMachines[hidden]):has(#mapActivity[hidden]) { row-gap:0; }
-.lab-left { grid-area:sites; min-width:0; }
-.lab-side { grid-area:detail; min-width:0; }
-.lab-map-area { grid-area:map; overflow:hidden; }
-.lab-machines { grid-area:machines; min-width:0; }
-.lab-activity { grid-area:activity; min-width:0; }
+.lab-layout { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+.lab-map-row,.lab-machines,.lab-activity { grid-column:1 / -1; min-width:0; }
+.lab-left,.lab-side,.lab-map-area,.lab-details { min-width:0; }
+.lab-map-row { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--widget-gap); align-items:start; }
+.lab-map-area { overflow:hidden; }
+.lab-layout:has(.lab-left[hidden]) .lab-side,
+.lab-layout:has(.lab-side[hidden]) .lab-left { grid-column:1 / -1; }
+
+@media (min-width: 900px) {
+    .lab-map-row:has(.lab-details:not([hidden])) {
+        grid-template-columns:minmax(0,1fr) clamp(250px,27vw,370px);
+    }
+    .lab-map-row.details-first:has(.lab-details:not([hidden])) {
+        grid-template-columns:clamp(250px,27vw,370px) minmax(0,1fr);
+    }
+    .lab-map-row.details-first .lab-details { grid-column:1; grid-row:1; }
+    .lab-map-row.details-first:has(.lab-details:not([hidden])) .lab-map-area { grid-column:2; grid-row:1; }
+}
 .lab-panel,.lab-details,.lab-activity,.lab-kpi {
     background:linear-gradient(154deg,#172538 0%,var(--panel) 52%);
     border:1px solid var(--border); border-radius:12px; padding:12px;
@@ -196,14 +198,6 @@
 .lab-topology.compact .lab-root-list { grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr)); }
 
 @media(max-width:1150px) {
-    .lab-layout { grid-template-columns:minmax(0,2fr) minmax(210px,1fr);
-        grid-template-areas:"sites sites" "map detail" "machines detail" "activity detail"; }
-    .lab-layout.details-first:not(.no-sites) { grid-template-areas:"sites sites" "detail map" "detail machines" "detail activity";
-        grid-template-columns:minmax(210px,1fr) minmax(0,2fr); }
-    .lab-layout.no-sites { grid-template-areas:"map detail" "machines detail" "activity detail"; }
-    .lab-layout.no-side { grid-template-columns:minmax(0,1fr); grid-template-areas:"sites" "map" "machines" "activity"; }
-    .lab-layout.no-sites.no-side { grid-template-areas:"map" "machines" "activity"; }
-    .lab-left { grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); }
     .lab-health-content { grid-template-columns:5.5rem minmax(0,1fr); }
     .lab-health-ring { width:100%; }
 }
@@ -224,10 +218,7 @@
     .lab-flow-buttons { display:none; }
     .lab-mobile-flows { display:block; }
     .lab-legend-wrap summary { display:list-item; color:var(--muted); font-size:.74rem; cursor:pointer; }
-    .lab-layout,.lab-layout.details-first:not(.no-sites),.lab-layout.no-sites,.lab-layout.no-side,.lab-layout.no-sites.no-side {
-        grid-template-columns:minmax(0,1fr); grid-template-areas:"map" "detail" "sites" "machines" "activity";
-    }
-    .lab-left { grid-template-columns:1fr; }
+    .lab-layout { grid-template-columns:minmax(0,1fr); }
     .lab-kpi { display:grid; grid-template-columns:auto 1fr; padding:.35rem .45rem; gap:.15rem .35rem; min-height:57px; align-content:center; }
     .lab-kpi > div { display:contents; }
     .lab-kpi-icon { width:1.55rem; font-size:.7rem; border-radius:5px; }

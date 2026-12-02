@@ -53,8 +53,8 @@ require __DIR__.'/top.php';
                 <?php endforeach; ?>
             </fieldset>
             <div class="input-group mb-2">
-                <label class="input-group-text" for="mapPanelOrder">Panneaux latéraux</label>
-                <select class="form-select" id="mapPanelOrder" name="order"><option value="sites-first">Sites à gauche</option><option value="details-first">Fiche à gauche</option></select>
+                <label class="input-group-text" for="mapPanelOrder">Position de la fiche</label>
+                <select class="form-select" id="mapPanelOrder" name="order"><option value="sites-first">À droite</option><option value="details-first">À gauche</option></select>
             </div>
             <div class="input-group mb-3">
                 <label class="input-group-text" for="mapDensity">Densité</label>
@@ -64,6 +64,56 @@ require __DIR__.'/top.php';
         </form>
     </dialog>
     <div class="lab-layout">
+        <div class="lab-map-row">
+            <section class="lab-map-area lab-panel" aria-label="Carte des équipements">
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                    <h2 class="lab-panel-title mb-0">Topologie et flux</h2>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Zoom">
+                        <button id="mapZoomOut" type="button" class="btn btn-secondary" aria-label="Réduire">−</button>
+                        <button id="mapRecenter" type="button" class="btn btn-secondary">Recentrer</button>
+                        <button id="mapZoomIn" type="button" class="btn btn-secondary" aria-label="Agrandir">+</button>
+                    </div>
+                </div>
+                <div class="lab-controls mb-2">
+                    <div class="btn-group btn-group-sm lab-flow-buttons" role="group" aria-label="Flux affichés">
+                        <button type="button" class="btn btn-secondary" data-layer="overview">Tous</button>
+                        <button type="button" class="btn btn-secondary" data-layer="relations">Relations</button>
+                        <button type="button" class="btn btn-secondary" data-layer="work">Tâches</button>
+                        <button type="button" class="btn btn-secondary" data-layer="traffic">Collecte HTTPS</button>
+                        <button type="button" class="btn btn-secondary" data-layer="none">Masquer les flux</button>
+                    </div>
+                    <select class="form-select form-select-sm lab-mobile-flows" id="mapLayerCompact" aria-label="Flux affichés">
+                        <option value="overview">Tous les flux</option><option value="relations">Relations</option>
+                        <option value="work">Tâches</option><option value="traffic">Collecte HTTPS</option><option value="none">Masquer les flux</option>
+                    </select>
+                </div>
+                <form id="mapFilters" class="lab-controls mb-2" aria-label="Filtres d’équipements">
+                    <select class="form-select form-select-sm" id="mapSiteFilter" name="site" aria-label="Site"><option value="">Tous les sites</option></select>
+                    <input class="form-control form-control-sm" type="search" name="search" aria-label="Rechercher un équipement" placeholder="Rechercher">
+                    <details>
+                        <summary class="small">Affichage</summary>
+                        <?php foreach (['vm'=>'VM','peripherals'=>'Périphériques','networks'=>'Équipements réseau','metrics'=>'Métriques',
+                            'offline'=>'Hors ligne','unmonitored'=>'Non supervisés'] as $k=>$label): ?>
+                            <label class="form-check form-switch small"><input class="form-check-input" type="checkbox" name="<?= $k ?>" checked><?= $label ?></label>
+                        <?php endforeach; ?>
+                    </details>
+                </form>
+                <div id="mapTaskRoute" class="mb-2" hidden>
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <span id="mapTaskRouteLabel" class="small"></span>
+                        <button id="mapCloseTaskRoute" class="btn btn-sm btn-secondary" type="button">Retour à la carte</button>
+                    </div>
+                </div>
+                <details class="lab-legend-wrap" id="mapLegendBox"><summary>Légende</summary><div id="mapLegend" class="lab-legend"></div></details>
+                <div id="mapViewport" class="lab-map-viewport" tabindex="0" aria-label="Zone de défilement de la carte">
+                    <div class="lab-map" id="labMap">
+                        <div class="lab-sites" id="mapSites"></div>
+                        <canvas class="lab-edges" id="mapEdges" aria-hidden="true"></canvas>
+                    </div>
+                </div>
+            </section>
+            <aside class="lab-details" id="mapDetails" aria-label="Fiche de l’équipement" hidden></aside>
+        </div>
         <div class="lab-left">
             <section class="lab-panel lab-site-panel" id="mapSitePanel" aria-label="Sites">
                 <h2 class="lab-panel-title">Sites</h2>
@@ -71,56 +121,8 @@ require __DIR__.'/top.php';
             </section>
             <section class="lab-panel lab-health" id="mapHealth" aria-label="État des équipements"></section>
         </div>
-        <section class="lab-map-area lab-panel" aria-label="Carte des équipements">
-            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
-                <h2 class="lab-panel-title mb-0">Topologie et flux</h2>
-                <div class="btn-group btn-group-sm" role="group" aria-label="Zoom">
-                    <button id="mapZoomOut" type="button" class="btn btn-secondary" aria-label="Réduire">−</button>
-                    <button id="mapRecenter" type="button" class="btn btn-secondary">Recentrer</button>
-                    <button id="mapZoomIn" type="button" class="btn btn-secondary" aria-label="Agrandir">+</button>
-                </div>
-            </div>
-            <div class="lab-controls mb-2">
-                <div class="btn-group btn-group-sm lab-flow-buttons" role="group" aria-label="Flux affichés">
-                    <button type="button" class="btn btn-secondary" data-layer="overview">Tous</button>
-                    <button type="button" class="btn btn-secondary" data-layer="relations">Relations</button>
-                    <button type="button" class="btn btn-secondary" data-layer="work">Tâches</button>
-                    <button type="button" class="btn btn-secondary" data-layer="traffic">Collecte HTTPS</button>
-                    <button type="button" class="btn btn-secondary" data-layer="none">Masquer les flux</button>
-                </div>
-                <select class="form-select form-select-sm lab-mobile-flows" id="mapLayerCompact" aria-label="Flux affichés">
-                    <option value="overview">Tous les flux</option><option value="relations">Relations</option>
-                    <option value="work">Tâches</option><option value="traffic">Collecte HTTPS</option><option value="none">Masquer les flux</option>
-                </select>
-            </div>
-            <form id="mapFilters" class="lab-controls mb-2" aria-label="Filtres d’équipements">
-                <select class="form-select form-select-sm" id="mapSiteFilter" name="site" aria-label="Site"><option value="">Tous les sites</option></select>
-                <input class="form-control form-control-sm" type="search" name="search" aria-label="Rechercher un équipement" placeholder="Rechercher">
-                <details>
-                    <summary class="small">Affichage</summary>
-                    <?php foreach (['vm'=>'VM','peripherals'=>'Périphériques','networks'=>'Équipements réseau','metrics'=>'Métriques',
-                        'offline'=>'Hors ligne','unmonitored'=>'Non supervisés'] as $k=>$label): ?>
-                        <label class="form-check form-switch small"><input class="form-check-input" type="checkbox" name="<?= $k ?>" checked><?= $label ?></label>
-                    <?php endforeach; ?>
-                </details>
-            </form>
-            <div id="mapTaskRoute" class="mb-2" hidden>
-                <div class="d-flex align-items-center gap-2 flex-wrap">
-                    <span id="mapTaskRouteLabel" class="small"></span>
-                    <button id="mapCloseTaskRoute" class="btn btn-sm btn-secondary" type="button">Retour à la carte</button>
-                </div>
-            </div>
-            <details class="lab-legend-wrap" id="mapLegendBox"><summary>Légende</summary><div id="mapLegend" class="lab-legend"></div></details>
-            <div id="mapViewport" class="lab-map-viewport" tabindex="0" aria-label="Zone de défilement de la carte">
-                <div class="lab-map" id="labMap">
-                    <div class="lab-sites" id="mapSites"></div>
-                    <canvas class="lab-edges" id="mapEdges" aria-hidden="true"></canvas>
-                </div>
-            </div>
-        </section>
         <div class="lab-side">
             <section class="lab-panel" id="mapTelemetry" aria-label="Aperçu télémétrique"></section>
-            <aside class="lab-details" id="mapDetails" aria-label="Fiche de l’équipement"></aside>
             <section class="lab-panel" id="mapAlerts" aria-label="Alertes actives"></section>
             <section class="lab-panel" id="mapStorage" aria-label="NAS et réseau"></section>
         </div>

@@ -36,7 +36,7 @@
     const shortClock=new Intl.DateTimeFormat('fr-FR',{timeStyle:'medium'});
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let data = JSON.parse(byId('topologyInitial').textContent);
-    let selected = data.centre ?? data.nodes[0]?.id;
+    let selected = null;
     let site = '', search = '';
     let showDetails = false;
     let taskRoute = null;
@@ -128,25 +128,21 @@
         selected=id;
         for (const [key,el] of elements) el.setAttribute('aria-pressed',String(key===id));
         renderDetails();
-        if (prefs.details && window.matchMedia('(max-width: 690px)').matches)
+        if (!details.hidden && compactScreen.matches)
             details.scrollIntoView({block:'nearest'});
     }
 
     function applyPrefs() {
-        const page=area.closest('.lab-topology'), layout=area.closest('.lab-layout');
-        page.classList.toggle('compact',prefs.density==='compact');
-        layout.classList.toggle('details-first',prefs.order==='details-first');
-        layout.classList.toggle('no-sites',!prefs.sites&&!prefs.health);
-        layout.classList.toggle('no-side',!prefs.details&&!prefs.telemetry&&!prefs.alerts&&!prefs.storage);
+        const page=area.closest('.lab-topology');
+        area.closest('.lab-map-row').classList.toggle('details-first',prefs.order==='details-first');
         byId('mapSitePanel').hidden=!prefs.sites;
         byId('mapHealth').hidden=!prefs.health;
         byId('mapHealth').parentElement.hidden=!prefs.sites&&!prefs.health;
         byId('mapMachines').hidden=!prefs.machines;
-        details.hidden=!prefs.details;
         byId('mapTelemetry').hidden=!prefs.telemetry;
         byId('mapAlerts').hidden=!prefs.alerts;
         byId('mapStorage').hidden=!prefs.storage;
-        details.parentElement.hidden=!prefs.details&&!prefs.telemetry&&!prefs.alerts&&!prefs.storage;
+        byId('mapTelemetry').parentElement.hidden=!prefs.telemetry&&!prefs.alerts&&!prefs.storage;
         byId('mapActivity').hidden=!prefs.activity;
         prefs.zoom=Math.max(75,Math.min(175,prefs.zoom));
         area.style.width=prefs.zoom>100?prefs.zoom+'%':'100%';
@@ -279,7 +275,11 @@
 
     function renderDetails() {
         const item=data.nodes.find(item=>item.id===selected);
-        if (!item) {details.replaceChildren(element('p','mb-0','Sélectionne un équipement.'));return;}
+        details.hidden=!prefs.details || !item;
+        if (details.hidden) {
+            details.replaceChildren();
+            return;
+        }
         const machine=item.machine, facts=machine?.host?.facts??{};
         const fields=element('dl','mb-2');
         function field(label,values) {
@@ -373,6 +373,18 @@
         name.append(element('h2','lab-panel-title mb-0',item.label),element('div','small lab-muted',item.kind));
         title.append(icon(deviceIcon(item),'lab-equipment-icon'),name);
         if (item.positionRecent) title.append(positionLink(item,'btn btn-sm btn-dark text-success ms-auto'));
+        const restoreCloseFocus=document.activeElement?.id==='mapCloseDetails';
+        const close=element('button','btn btn-sm btn-secondary ms-auto');
+        close.id='mapCloseDetails';
+        close.type='button';
+        close.title='Fermer la fiche';
+        close.setAttribute('aria-label',close.title);
+        close.append(icon('xmark'));
+        close.addEventListener('click',()=>{
+            selectItem(null);
+            (elements.get(item.id)??viewport).focus({preventScroll:true});
+        });
+        title.append(close);
         const technical=element('details','lab-details-expander');
         technical.open=showDetails;
         technical.addEventListener('toggle',()=>{if (technical.isConnected) showDetails=technical.open;});
@@ -386,6 +398,7 @@
         }
         const currentJob=currentJobPanel(runningJobs(item.id));
         details.replaceChildren(title,...[currentJob,meters,volumeMeters].filter(Boolean),technical,links);
+        if (restoreCloseFocus) close.focus({preventScroll:true});
     }
 
     function card(item,children) {
@@ -759,7 +772,7 @@
             const dot=element('span','lab-health-dot '+(item.state==='En ligne'?'is-online':item.state==='Hors ligne'?'is-offline':''));
             dot.title=item.state;
             pick.append(dot,element('span','',item.label));
-            pick.addEventListener('click',()=>{selectItem(item.id); if(prefs.details) details.scrollIntoView({block:'nearest'});});
+            pick.addEventListener('click',()=>{selectItem(item.id); if(!details.hidden) details.scrollIntoView({block:'nearest'});});
             nameCell.append(pick);
             row.append(nameCell);
             for (const [reading,tone] of [
