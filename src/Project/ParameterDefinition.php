@@ -8,6 +8,8 @@ use InvalidArgumentException;
 
 final class ParameterDefinition
 {
+    public const TYPES = ['git_sha', 'android_serial', 'serial_device', 'relative_path', 'enum', 'integer', 'identifier', 'text'];
+
     /**
      * @param list<string> $values
      */
@@ -33,7 +35,7 @@ final class ParameterDefinition
         $type = $data['type'] ?? null;
         if (!is_string($type) || !in_array(
             $type,
-            ['git_sha', 'android_serial', 'serial_device', 'relative_path', 'enum', 'integer', 'identifier', 'text'],
+            self::TYPES,
             true,
         )) {
             throw new InvalidArgumentException("Type de paramètre interdit : {$id}");

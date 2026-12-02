@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Cowprod\DevMcp\Distributed\Admin;
 
+use Cowprod\DevMcp\Project\ParameterDefinition;
 use Cowprod\DevMcp\Project\ProjectRegistry;
 use RuntimeException;
 
@@ -151,8 +152,7 @@ final class LocalProjectSnapshot
                         || array_diff(array_keys($parameter), ['id', 'type', 'required']) !== []
                         || !is_string($parameter['id'] ?? null)
                         || preg_match('/^[a-z][a-z0-9_]{0,63}$/D', $parameter['id']) !== 1
-                        || !in_array($parameter['type'] ?? null,
-                            ['git_sha', 'android_serial', 'serial_device', 'relative_path', 'enum', 'integer'], true)
+                        || !in_array($parameter['type'] ?? null, ParameterDefinition::TYPES, true)
                         || ($parameter['required'] ?? null) !== true
                         || isset($seenParameterIds[$parameter['id']])) {
                         $empty['reason'] = 'paramètre d’action invalide';

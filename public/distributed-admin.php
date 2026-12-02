@@ -547,7 +547,7 @@ $projectRows = \Cowprod\DevMcp\Distributed\Admin\ProvisioningProjectProjection::
 // Prefer an explicitly configured IP; TouchDeck's known ZeroTier IP is a
 // local-lab fallback, never an address inferred for remote agents.
 $previewIp = $config['preview_zerotier_ipv4'] ?? '';
-$localHost = $localSnapshot['host']['name'] ?? '';
+$localHost = $localSnapshot['host']['name'] ?? (gethostname() ?: '');
 if ($previewIp === '' && $localHost === 'touchdeck') {
     $previewIp = '192.168.194.189';
 }
