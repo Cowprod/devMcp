@@ -26,7 +26,7 @@ final class Dashboard
         foreach ($list as $item) {
             $id=$item['EQU_N_ID'];
             $mobile=isset($mobileIds[$id??0]);
-            $expected=$mobile || $item['EQU_CH_MACHINE_ID']!==null || $item['EQU_CH_LOCALKEY']!==null;
+            $expected=$mobile || !empty($seen[$id]['HOME_ASSISTANT_COLLECTED']) || $item['EQU_CH_MACHINE_ID']!==null || $item['EQU_CH_LOCALKEY']!==null;
             $sample=$id===null?null:($seen[$id]['HBT_DT_SAMPLE']??null);
             $ping=$item['MAC_DT_LAST_SEEN_AT'];
             $last=max($sample??'',$ping??'')?:null;

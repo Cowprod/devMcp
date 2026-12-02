@@ -28,6 +28,23 @@ final class NetworkProbe
                 }
             }
             $facts=['probe'=>['host'=>$host,'ips'=>$ips,'service'=>$target['service'],'port'=>$port,'reachable'=>$up]];
+            if (isset($target['home_assistant'])) {
+                $facts['home_assistant']=true;
+                if ($up) {
+                    try {
+                        $metrics=HomeAssistant::measurements($ips[0],$port,$target['home_assistant']);
+                        $at=gmdate('Y-m-d H:i:s').'.000000';
+                        $types=array_column(oRs('',__DIR__.'/metricType.sql','',false,'',$business),'MTT_N_ID','MTT_CH_KEY');
+                        if (array_diff_key($metrics,$types)!==[])
+                            throw new \RuntimeException('Métrique Home Assistant absente du catalogue');
+                        Store::recordTelemetry($config,(int)$id,[$at],[$at=>$metrics],$types,$facts,$at,
+                            sActor:'service:lab-monitor-home-assistant');
+                        continue;
+                    } catch (\Throwable $error) {
+                        error_log('Lab Monitor Home Assistant : '.$error::class);
+                    }
+                }
+            }
             $db->prepare('INSERT INTO T_HOSTOBSERVATION (HOB_N_EQU_ID,HOB_DT_OBSERVATION,HOB_CH_FACTS)
                 VALUES (?,UTC_TIMESTAMP(6),?) ON DUPLICATE KEY UPDATE HOB_DT_OBSERVATION=VALUES(HOB_DT_OBSERVATION),
                 HOB_CH_FACTS=VALUES(HOB_CH_FACTS)')->execute([$id,json_encode($facts,JSON_THROW_ON_ERROR)]);

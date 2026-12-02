@@ -94,6 +94,7 @@ final class Topology
             $metrics=$item['metrics']??[];
             $host=$observations[$id]??null;
             $probe=$host['facts']['probe']??null;
+            $homeAssistant=($host['facts']['home_assistant']??false)===true;
             if ($probe!==null) {
                 $probe['at']=$host['at'];
                 $probe['fresh']=strtotime($host['at'].' UTC')>=time()-150;
@@ -139,7 +140,7 @@ final class Topology
                 'edit'=>$tokens[$id][0],'history'=>$tokens[$id][1],'adb'=>$adb,'adbLive'=>$androidRecent && $adb!==null && $adb['state']==='device',
                 'state'=>$state,'networkProbe'=>$probe,'deviceReporting'=>$item['device_reporting']??false,
                 'positionRecent'=>isset($recentPositions[$id]) && ($item['device_reporting']??false),
-                'machine'=>(($item['device_reporting']??false) || $isCentral || $record['EQU_CH_MACHINE_ID']!==null || ($host!==null && $probe===null) || $vm!==null)?[
+                'machine'=>(($item['device_reporting']??false) || $isCentral || $record['EQU_CH_MACHINE_ID']!==null || $homeAssistant || ($host!==null && $probe===null) || $vm!==null)?[
                     'state'=>$state,'sample'=>$last,'received'=>$item['received']??null,'ping'=>$item['ping']??null,'agent_live'=>$agentFresh,
                     'collectionTrigger'=>$item['collection_trigger']??null,
                     'metrics'=>$metrics,'proxmox'=>$vm===null?null:['at'=>$vm['at'],'fresh'=>$vm['fresh'],'state'=>$vm['state']],
