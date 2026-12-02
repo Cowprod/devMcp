@@ -620,6 +620,25 @@ foreach ($managedProjects as $managed) {
 }
 ksort($projectRows);
 
+// A preview belongs to the project on this machine, including in multi-machine projects.
+$instancesByDeployment = array_column($managedInstances, null, 'deployment_id');
+$deploymentLinks = [];
+foreach ($deployments as $deployment) {
+    $id = $deployment['id'];
+    $instance = $instancesByDeployment[$id] ?? null;
+    $preview = $projectRows[$deployment['project_id']] ?? [];
+    $url = $instance['url'] ?? '';
+    $status = '';
+    if ($url === '' && $instance === null && ($preview['provisioning_machine'] ?? null) === $deployment['machine_id']) {
+        $url = $preview['preview_url'] ?? '';
+        $status = $preview['preview_status_label'] ?? '';
+    }
+    $parts = is_string($url) && filter_var($url, FILTER_VALIDATE_URL) ? parse_url($url) : false;
+    if (in_array($parts['scheme'] ?? null, ['http', 'https'], true) && !isset($parts['user']) && !isset($parts['pass'])) {
+        $deploymentLinks[$id] = ['url' => $url, 'status' => $status];
+    }
+}
+
 function e(mixed $value): string
 {
     return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -928,8 +947,12 @@ Version préparée : <code><?= e($instance['revision']??'—') ?></code><br>Vers
 </div><?php endforeach ?>
 </div></section>
 <h2 class="h5">Affectations</h2>
-<div class="table-responsive mb-4"><table class="table table-sm table-striped table-hover"><thead><tr><th>Projet</th><th>Machine</th><th>Répertoire</th><th>Exécution</th><th>Diagnostic</th><th>Branche</th><th>Commit</th><th>Contrôle UTC</th></tr></thead><tbody>
-<?php foreach ($deployments as $deployment): ?><tr data-record-id="<?= e($deployment['id']) ?>" data-enabled="<?= $deployment['enabled'] ? '1' : '0' ?>" data-machine-status="<?= e($deployment['machine_status']) ?>"><td><?= e($deployment['project_id']) ?></td><td><?= e($deployment['machine_name']) ?></td><td><code><?= e($deployment['workspace_path']) ?></code></td><td><span class="badge <?= $deployment['enabled'] ? 'bg-warning' : 'bg-secondary' ?>"><?= $deployment['enabled'] ? 'Activée' : 'Désactivée' ?></span></td><td><?= e($deployment['diagnostic_status'] ?? 'En attente') ?></td><td><?= e($deployment['diagnostic_branch'] ?? '—') ?></td><td><code><?= e($deployment['diagnostic_commit'] ?? '—') ?></code></td><td><?= e($deployment['diagnostic_at'] ?? 'Jamais') ?></td></tr><?php endforeach; ?>
+<div class="table-responsive mb-4"><table class="table table-sm table-striped table-hover"><thead><tr><th>Projet</th><th>Machine</th><th>Répertoire</th><th>Exécution</th><th>Diagnostic</th><th>Branche</th><th>Commit</th><th>Contrôle UTC</th><th>Accès web</th></tr></thead><tbody>
+<?php foreach ($deployments as $deployment): ?><tr data-record-id="<?= e($deployment['id']) ?>" data-enabled="<?= $deployment['enabled'] ? '1' : '0' ?>" data-machine-status="<?= e($deployment['machine_status']) ?>"><td><?= e($deployment['project_id']) ?></td><td><?= e($deployment['machine_name']) ?></td><td><code><?= e($deployment['workspace_path']) ?></code></td><td><span class="badge <?= $deployment['enabled'] ? 'bg-warning' : 'bg-secondary' ?>"><?= $deployment['enabled'] ? 'Activée' : 'Désactivée' ?></span></td><td><?= e($deployment['diagnostic_status'] ?? 'En attente') ?></td><td><?= e($deployment['diagnostic_branch'] ?? '—') ?></td><td><code><?= e($deployment['diagnostic_commit'] ?? '—') ?></code></td><td><?= e($deployment['diagnostic_at'] ?? 'Jamais') ?></td>
+<td data-deployment-access><?php if (isset($deploymentLinks[$deployment['id']])): $access = $deploymentLinks[$deployment['id']]; ?>
+    <a class="text-break" href="<?= e($access['url']) ?>" target="_blank" rel="noopener noreferrer"><?= e($access['url']) ?></a>
+    <?php if ($access['status'] !== ''): ?><div class="small text-secondary"><?= e($access['status']) ?></div><?php endif; ?>
+<?php else: ?>—<?php endif; ?></td></tr><?php endforeach; ?>
 </tbody></table></div>
 </section>
 <section class="admin-panel" id="panel-android" data-panel="android"><h2 class="h5" id="android-adb">Android / ADB sur touchdeck</h2>
@@ -1292,7 +1315,7 @@ $logReady = !is_link($logFile) && is_file($logFile) && filemtime($logFile) >= ti
   const specs = {
     machines: {title:'Machines', columns:['Machine','OS','Architecture','État','Connexion','Version agent','Dernier contact (UTC)','Enrôlement'], key:0, sub:3},
     projects: {title:'Projets', columns:['Identifiant','Description','Origine','Workspace local','Actions locales','Dépôt','Moteur'], key:0, sub:2},
-    deployments: {title:'Affectations', columns:['Projet','Machine','Répertoire','Exécution','Diagnostic','Branche','Commit','Contrôle UTC'], key:0, sub:1}
+    deployments: {title:'Affectations', columns:['Projet','Machine','Répertoire','Exécution','Diagnostic','Branche','Commit','Contrôle UTC','Accès web'], key:0, sub:1}
   };
   const registry = {};
   document.querySelectorAll('input[name="operation"][value="machine.create"]').forEach(operation=>{
@@ -1503,7 +1526,19 @@ $logReady = !is_link($logFile) && is_file($logFile) && filemtime($logFile) >= ti
     const header=el('div','registry-toolbar');header.appendChild(el('h2','h5 mb-0',row.cells[state.spec.key].textContent.trim()));
     body.appendChild(header);
     const fields=el('dl','registry-fields mt-3');
-    Array.from(row.cells).forEach((cell,i)=>{fields.appendChild(el('dt','',state.spec.columns[i]));const dd=el('dd');if(cell.querySelector('form,button,input,select')){dd.textContent=cell.textContent.trim()||'—';}else{dd.textContent=cell.textContent.trim()||'—';}fields.appendChild(dd);});
+    Array.from(row.cells).forEach((cell,i)=>{
+      fields.appendChild(el('dt','',state.spec.columns[i]));
+      const dd=el('dd');
+      const link=cell.hasAttribute('data-deployment-access') ? cell.querySelector('a') : null;
+      if(link){
+        dd.appendChild(link.cloneNode(true));
+        const status=cell.querySelector('div');
+        if(status)dd.appendChild(status.cloneNode(true));
+      }else{
+        dd.textContent=cell.textContent.trim()||'—';
+      }
+      fields.appendChild(dd);
+    });
     if(name==='projects' && row.dataset.provisioningMachine){
       fields.appendChild(el('dt','','Machine de provisionnement'));
       fields.appendChild(el('dd','',row.dataset.provisioningMachine));
