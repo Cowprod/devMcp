@@ -620,24 +620,42 @@ foreach ($managedProjects as $managed) {
 }
 ksort($projectRows);
 
+// Local assignments are already recorded in provisioning, alongside the remote registry.
+$assignmentRows = $deployments;
+foreach ($projectRows as $project) {
+    if ($localHost === '' || ($project['provisioning_machine'] ?? null) !== $localHost
+        || ($project['provisioning_state'] ?? null) !== 'active') {
+        continue;
+    }
+    $assignmentRows[] = [
+        'id' => '', 'project_id' => $project['id'], 'machine_name' => $localHost, 'machine_status' => '',
+        'workspace_path' => $project['workspace'], 'enabled' => false, 'local' => true,
+        'diagnostic_status' => $project['preview_status_label'],
+        'diagnostic_at' => $project['preview_http_checked_at_utc'] ?? null,
+    ];
+}
+usort($assignmentRows, static fn(array $a, array $b): int =>
+    [$a['project_id'], $a['machine_name']] <=> [$b['project_id'], $b['machine_name']]);
+
 // A preview belongs to the project on this machine, including in multi-machine projects.
 $instancesByDeployment = array_column($managedInstances, null, 'deployment_id');
-$deploymentLinks = [];
-foreach ($deployments as $deployment) {
-    $id = $deployment['id'];
-    $instance = $instancesByDeployment[$id] ?? null;
+foreach ($assignmentRows as &$deployment) {
+    $instance = $instancesByDeployment[$deployment['id']] ?? null;
     $preview = $projectRows[$deployment['project_id']] ?? [];
     $url = $instance['url'] ?? '';
     $status = '';
-    if ($url === '' && $instance === null && ($preview['provisioning_machine'] ?? null) === $deployment['machine_id']) {
+    if (!empty($deployment['local'])) {
+        $url = $preview['preview_url'] ?? '';
+    } elseif ($url === '' && $instance === null && ($preview['provisioning_machine'] ?? null) === $deployment['machine_id']) {
         $url = $preview['preview_url'] ?? '';
         $status = $preview['preview_status_label'] ?? '';
     }
     $parts = is_string($url) && filter_var($url, FILTER_VALIDATE_URL) ? parse_url($url) : false;
     if (in_array($parts['scheme'] ?? null, ['http', 'https'], true) && !isset($parts['user']) && !isset($parts['pass'])) {
-        $deploymentLinks[$id] = ['url' => $url, 'status' => $status];
+        $deployment['web_access'] = ['url' => $url, 'status' => $status];
     }
 }
+unset($deployment);
 
 function e(mixed $value): string
 {
@@ -948,8 +966,8 @@ Version préparée : <code><?= e($instance['revision']??'—') ?></code><br>Vers
 </div></section>
 <h2 class="h5">Affectations</h2>
 <div class="table-responsive mb-4"><table class="table table-sm table-striped table-hover"><thead><tr><th>Projet</th><th>Machine</th><th>Répertoire</th><th>Exécution</th><th>Diagnostic</th><th>Branche</th><th>Commit</th><th>Contrôle UTC</th><th>Accès web</th></tr></thead><tbody>
-<?php foreach ($deployments as $deployment): ?><tr data-record-id="<?= e($deployment['id']) ?>" data-enabled="<?= $deployment['enabled'] ? '1' : '0' ?>" data-machine-status="<?= e($deployment['machine_status']) ?>"><td><?= e($deployment['project_id']) ?></td><td><?= e($deployment['machine_name']) ?></td><td><code><?= e($deployment['workspace_path']) ?></code></td><td><span class="badge <?= $deployment['enabled'] ? 'bg-warning' : 'bg-secondary' ?>"><?= $deployment['enabled'] ? 'Activée' : 'Désactivée' ?></span></td><td><?= e($deployment['diagnostic_status'] ?? 'En attente') ?></td><td><?= e($deployment['diagnostic_branch'] ?? '—') ?></td><td><code><?= e($deployment['diagnostic_commit'] ?? '—') ?></code></td><td><?= e($deployment['diagnostic_at'] ?? 'Jamais') ?></td>
-<td data-deployment-access><?php if (isset($deploymentLinks[$deployment['id']])): $access = $deploymentLinks[$deployment['id']]; ?>
+<?php foreach ($assignmentRows as $deployment): $localAssignment = !empty($deployment['local']); ?><tr <?= $localAssignment ? 'data-local-assignment' : '' ?> data-record-id="<?= e($deployment['id']) ?>" data-enabled="<?= $deployment['enabled'] ? '1' : '0' ?>" data-machine-status="<?= e($deployment['machine_status']) ?>"><td><?= e($deployment['project_id']) ?></td><td><?= e($deployment['machine_name']) ?></td><td><code><?= e($deployment['workspace_path']) ?></code></td><td><span class="badge <?= $localAssignment ? 'bg-info' : ($deployment['enabled'] ? 'bg-warning' : 'bg-secondary') ?>"><?= $localAssignment ? 'Locale' : ($deployment['enabled'] ? 'Activée' : 'Désactivée') ?></span></td><td><?= e($deployment['diagnostic_status'] ?? 'En attente') ?></td><td><?= e($deployment['diagnostic_branch'] ?? '—') ?></td><td><code><?= e($deployment['diagnostic_commit'] ?? '—') ?></code></td><td><?= e($deployment['diagnostic_at'] ?? 'Jamais') ?></td>
+<td data-deployment-access><?php if (isset($deployment['web_access'])): $access = $deployment['web_access']; ?>
     <a class="text-break" href="<?= e($access['url']) ?>" target="_blank" rel="noopener noreferrer"><?= e($access['url']) ?></a>
     <?php if ($access['status'] !== ''): ?><div class="small text-secondary"><?= e($access['status']) ?></div><?php endif; ?>
 <?php else: ?>—<?php endif; ?></td></tr><?php endforeach; ?>
@@ -1825,7 +1843,7 @@ $logReady = !is_link($logFile) && is_file($logFile) && filemtime($logFile) >= ti
         if(Array.isArray(parsed))localActions=parsed.filter(action=>typeof action==='string');
       } catch (_) { /* Invalid inventory: do not infer actions from formatted HTML. */ }
       const projectId=row.cells[0].textContent.trim();
-      const deployments=registry.deployments?.rows.filter(r=>r.cells[0].textContent.trim()===projectId)||[];
+      const deployments=registry.deployments?.rows.filter(r=>r.dataset.recordId && r.cells[0].textContent.trim()===projectId)||[];
       if(localActions.length){
         // This JSON is validated by LocalProjectSnapshot and HTML-escaped by PHP.
         let actionDetails={};
@@ -1997,7 +2015,7 @@ $logReady = !is_link($logFile) && is_file($logFile) && filemtime($logFile) >= ti
       const enrollment=row.querySelectorAll('form');
       enrollment.forEach(form=>{state.enrollmentForms.push({form,cell:form.parentElement});body.appendChild(form);});
     }
-    if(name==='deployments'&&state.remoteAction){
+    if(name==='deployments'&&id&&state.remoteAction){
       const section=state.remoteAction;
       section.classList.remove('card','remote-action-card');
       section.classList.add('mt-4');
