@@ -113,7 +113,7 @@
 .lab-rate { display:flex; align-items:center; gap:.35rem; color:var(--tone); background:var(--tone-bg); border-radius:6px;
     padding:.18rem .42rem; font-size:.74rem; font-variant-numeric:tabular-nums; }
 
-.lab-map-viewport { overflow:auto; max-height:clamp(320px,46vh,640px); min-height:16rem; overscroll-behavior:contain; }
+.lab-map-viewport { overflow-x:auto; overscroll-behavior-x:contain; }
 .lab-map { position:relative; min-inline-size:100%; padding:3px; }
 .lab-edges { position:absolute; inset:0; pointer-events:none; width:100%; height:100%; z-index:2; }
 .lab-sites { grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr)); gap:8px; }
@@ -224,7 +224,6 @@
     .lab-kpi-icon { width:1.55rem; font-size:.7rem; border-radius:5px; }
     .lab-kpi-number { font-size:1.15rem; }
     .lab-kpi-label { grid-column:1/-1; font-size:.69rem; margin:0; overflow-wrap:normal; }
-    .lab-map-viewport { max-height:53vh; }
     .lab-topology .btn-group { flex-wrap:wrap; }
     .lab-sites { grid-template-columns:1fr; }
     .lab-metrics-table { min-width:320px; }

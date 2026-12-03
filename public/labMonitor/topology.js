@@ -43,6 +43,7 @@
     let mapLinks = [];
     let geometry = [];
     let scene = null;
+    let edgeFrame = null;
     const elements = new Map();
 
     function element(tag,cls,value) {
@@ -605,7 +606,7 @@
         }));
         if (focused) elements.get(focused)?.focus({preventScroll:true});
         updateLinks();
-        requestAnimationFrame(measureEdges);
+        scheduleEdgeMeasurement();
     }
 
     function updateLinks() {
@@ -639,11 +640,25 @@
         }
     }
 
+    function scheduleEdgeMeasurement() {
+        if (edgeFrame===null) edgeFrame=requestAnimationFrame(()=>{
+            edgeFrame=null;
+            measureEdges();
+        });
+    }
+
     function measureEdges() {
         const rect=viewport.getBoundingClientRect();
+        const top=Math.max(rect.top+viewport.clientTop,0);
+        const height=Math.max(0,Math.min(rect.top+viewport.clientTop+viewport.clientHeight,window.innerHeight)-top);
+        if (!height) {
+            scene=null;
+            canvas.style.height='0px';
+            return;
+        }
+        // Keep the drawing surface within the visible part of the full-height map.
         const map=area.getBoundingClientRect();
-        const bounds={left:rect.left+viewport.clientLeft,top:rect.top+viewport.clientTop,
-            width:viewport.clientWidth,height:viewport.clientHeight};
+        const bounds={left:rect.left+viewport.clientLeft,top,width:viewport.clientWidth,height};
         canvas.style.left=(bounds.left-map.left)+'px';
         canvas.style.top=(bounds.top-map.top)+'px';
         canvas.style.width=bounds.width+'px';
@@ -957,8 +972,10 @@
         leaveTaskRoute();
         renderMap();
     });
-    viewport.addEventListener('scroll',measureEdges,{passive:true});
-    new ResizeObserver(measureEdges).observe(viewport);
+    viewport.addEventListener('scroll',scheduleEdgeMeasurement,{passive:true});
+    window.addEventListener('scroll',scheduleEdgeMeasurement,{passive:true});
+    window.addEventListener('resize',scheduleEdgeMeasurement);
+    new ResizeObserver(scheduleEdgeMeasurement).observe(viewport);
     setInterval(()=>{if (!document.hidden && !motion.matches && geometry.some(link=>link.edge.animated)) paintEdges(performance.now());},33);
     motion.addEventListener('change',()=>paintEdges(performance.now()));
     applyPrefs();
