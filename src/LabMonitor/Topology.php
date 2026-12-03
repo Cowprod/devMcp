@@ -65,6 +65,7 @@ final class Topology
         $androidRecent=$androidAt!==null && ($androidTime=strtotime($androidAt))!==false && abs(time()-$androidTime)<180;
         $relations=[];
         $parents=[];
+        $physical=[];
         foreach (Inventory::rows($business,'relation') as $relation) {
             $from=$relation['REL_N_EQU_SOURCE_ID'];
             $to=$relation['REL_N_EQU_TARGET_ID'];
@@ -74,8 +75,22 @@ final class Topology
             $kind=$type['RET_CH_KIND'];
             if ($kind==='hosting')
                 $parents[$to]=$from;
+            if ($kind==='physical')
+                $physical[min($from,$to).':'.max($from,$to)]=true;
             $relations[]=['from'=>$slug('equipment',$from),'to'=>$slug('equipment',$to),'kind'=>$kind,
                 'name'=>$type['RET_CH_NAME'],'inverse'=>$type['RET_CH_INVERSE'],'note'=>$relation['REL_CH_DESCRIPTION']];
+        }
+
+        foreach (Inventory::rows($business,'interface') as $interface) {
+            $from=(int)$interface['INT_N_EQU_SWITCH_ID'];
+            $to=(int)$interface['INT_N_EQU_ID'];
+            $pair=min($from,$to).':'.max($from,$to);
+            if ($from===$to || !isset($equipment[$from],$equipment[$to]) || isset($physical[$pair]))
+                continue;
+            $physical[$pair]=true;
+            $port=$interface['INT_CH_SWITCHPORT'];
+            $relations[]=['from'=>$slug('equipment',$from),'to'=>$slug('equipment',$to),'kind'=>'physical',
+                'name'=>'Connecté au réseau','inverse'=>'Connecté au réseau à','note'=>$port===null?null:'Port '.$port];
         }
 
         $nodes=[];
