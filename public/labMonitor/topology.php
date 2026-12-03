@@ -149,6 +149,7 @@ require __DIR__.'/top.php';
                 </div>
                 <form id="mapFilters" class="lab-controls mb-2" aria-label="Filtres d’équipements">
                     <select class="form-select form-select-sm" id="mapSiteFilter" name="site" aria-label="Site"><option value="">Tous les sites</option></select>
+                    <select class="form-select form-select-sm" id="mapZoneFilter" name="zone" aria-label="Zone ou sous-zone"><option value="">Toutes les zones</option></select>
                     <input class="form-control form-control-sm" type="search" name="search" aria-label="Rechercher un équipement" placeholder="Rechercher">
                     <details>
                         <summary class="small">Affichage</summary>

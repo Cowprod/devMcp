@@ -37,7 +37,7 @@
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let data = JSON.parse(byId('topologyInitial').textContent);
     let selected = null;
-    let site = '', search = '';
+    let site = '', zoneFilter = '', search = '';
     let showDetails = false;
     let taskRoute = null;
     let mapLinks = [];
@@ -497,6 +497,33 @@
         return prefs.unmonitored || item.state!=='Non supervisé' || item.adbLive || item.networkProbe?.fresh;
     }
 
+    function setSite(id) {
+        taskRoute=null;
+        if (site!==id) zoneFilter='';
+        site=id;
+        render();
+    }
+
+    function renderZoneFilter() {
+        const select=byId('mapZoneFilter');
+        const options=[['','Toutes les zones']];
+        function addZones(group,parent,prefix) {
+            for (const zone of data.zones.filter(zone=>zone.site===group.id&&zone.parent===parent)) {
+                const label=prefix+zone.label;
+                options.push([zone.id,label]);
+                addZones(group,zone.id,label+' › ');
+            }
+        }
+        for (const group of data.sites.filter(group=>!site||group.id===site))
+            addZones(group,null,site?'':group.label+' › ');
+        if (!options.some(([id])=>id===zoneFilter)) zoneFilter='';
+        if (select.options.length!==options.length || options.some(([id,label],index)=>
+            select.options[index].value!==id || select.options[index].text!==label))
+            select.replaceChildren(...options.map(([id,label])=>new Option(label,id)));
+        select.value=zoneFilter;
+        select.disabled=options.length===1;
+    }
+
     function renderSites() {
         const option=byId('mapSiteFilter');
         const hideFocus=document.activeElement===option;
@@ -514,7 +541,7 @@
             button.append(icon(group.id==='unplaced'?'cloud':group.id?'building':'layer-group'),label,element('span','lab-site-count',count));
             button.dataset.site=group.id;
             button.setAttribute('aria-pressed',String(site===group.id));
-            button.addEventListener('click',()=>{taskRoute=null;site=group.id;render();});
+            button.addEventListener('click',()=>setSite(group.id));
             return button;
         }));
         if (activeSite!==undefined) [...panel.children].find(el=>el.dataset.site===activeSite)?.focus({preventScroll:true});
@@ -525,7 +552,22 @@
         elements.clear();
         if (taskRoute && !runningJobs(taskRoute.to).some(job=>job.routeKey===taskRoute.key)) leaveTaskRoute();
         const route=taskRoute;
-        const items=data.nodes.filter(route?item=>item.id===route.from||item.id===route.to:filtered);
+        const scope=!route&&zoneFilter;
+        const zoneById=new Map(data.zones.map(zone=>[zone.id,zone]));
+        const nodeById=new Map(data.nodes.map(item=>[item.id,item]));
+        const zonesInScope=new Set();
+        if (scope) {
+            zonesInScope.add(scope);
+            for (const id of zonesInScope)
+                for (const zone of data.zones.filter(zone=>zone.parent===id))
+                    zonesInScope.add(zone.id);
+        }
+        function location(item) {
+            const parent=nodeById.get(item.parent);
+            return item.zone ?? (parent?.site===item.site ? parent.zone : null);
+        }
+        const items=data.nodes.filter(item=>route?item.id===route.from||item.id===route.to:
+            filtered(item)&&(!scope||zonesInScope.has(location(item))));
         const sitesWithEndpoints=new Set(items.map(item=>item.site));
         byId('mapTaskRoute').hidden=!route;
         byId('mapTaskRouteLabel').textContent=route?labelFor(route.from)+' → '+labelFor(route.to):'';
@@ -539,22 +581,26 @@
         });
         function zoneContents(group,zoneId) {
             const list=element('div','lab-root-list');
-            for (const item of roots.filter(item=>item.site===group.id&&item.zone===zoneId))
+            for (const item of roots.filter(item=>item.site===group.id&&(scope?location(item):item.zone)===zoneId))
                 list.append(card(item,children));
             for (const zone of data.zones.filter(zone=>zone.site===group.id&&zone.parent===zoneId)) {
                 const contents=zoneContents(group,zone.id);
-                if (route && !contents.childElementCount) continue;
+                if ((route||scope) && !contents.childElementCount && zone.id!==scope) continue;
                 const field=element('section','lab-zone');
                 field.append(element('h3','h6',zone.label),contents);
                 list.append(field);
             }
             return list;
         }
-        byId('mapSites').replaceChildren(...data.sites.filter(group=>route?sitesWithEndpoints.has(group.id):!site||site===group.id).map(group=>{
+        const visibleSite=scope?zoneById.get(scope)?.site:site;
+        byId('mapSites').replaceChildren(...data.sites.filter(group=>route?sitesWithEndpoints.has(group.id):
+            !visibleSite||visibleSite===group.id).map(group=>{
             const section=element('section','lab-site');
             const contents=zoneContents(group,null);
-            section.append(element('h2','mb-2',group.label),contents.children.length?contents:
-                element('p','small lab-muted mb-0','Aucun équipement affiché.'));
+            section.append(element('h2','mb-2',group.label));
+            if (contents.childElementCount) section.append(contents);
+            if (scope ? !sitesWithEndpoints.has(group.id) : !contents.childElementCount)
+                section.append(element('p','small lab-muted mb-0','Aucun équipement affiché.'));
             return section;
         }));
         if (focused) elements.get(focused)?.focus({preventScroll:true});
@@ -878,7 +924,7 @@
         stamp.title=time(data.refreshed);
         const at=date(data.refreshed);
         stamp.textContent=Number.isFinite(at)?shortClock.format(at):'—';
-        renderSites();figures();renderHealth();renderMap();renderDetails();telemetry();renderAlerts();renderMachines();renderStorage();renderJournal();
+        renderSites();renderZoneFilter();figures();renderHealth();renderMap();renderDetails();telemetry();renderAlerts();renderMachines();renderStorage();renderJournal();
     }
     function updatePrefs() { save();applyPrefs();render(); }
     byId('mapConfigure').addEventListener('click',()=>dialog.showModal());
@@ -893,7 +939,8 @@
     controls.addEventListener('input',event=>{
         taskRoute=null;
         const input=event.target;
-        if (input.name==='site') {site=input.value;render();}
+        if (input.name==='site') setSite(input.value);
+        else if (input.name==='zone') {zoneFilter=input.value;renderMap();}
         else if (input.name==='search') {search=input.value.trim().toLowerCase();renderMap();}
         else if (input.type==='checkbox') {prefs[input.name]=input.checked;updatePrefs();}
     });
@@ -903,7 +950,7 @@
     byId('mapZoomOut').addEventListener('click',()=>{prefs.zoom=Math.max(75,prefs.zoom-25);updatePrefs();});
     byId('mapRecenter').addEventListener('click',()=>{
         taskRoute=null;
-        prefs.zoom=100;site='';search='';controls.elements.search.value='';
+        prefs.zoom=100;site='';zoneFilter='';search='';controls.elements.search.value='';
         viewport.scrollTo(0,0);updatePrefs();
     });
     byId('mapCloseTaskRoute').addEventListener('click',()=>{
