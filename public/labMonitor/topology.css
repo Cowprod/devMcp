@@ -132,13 +132,17 @@
 .lab-node:hover,.lab-node[aria-pressed=true],.lab-node:focus-visible { border-color:var(--cyan); outline-offset:2px; }
 .lab-node-main { display:flex; gap:.35rem; align-items:center; font-weight:650; font-size:.76rem; }
 .lab-node-label { flex:1; }
-.lab-node-has-position { position:relative; }
-.lab-node-has-position > .lab-node .lab-node-main { padding-right:1.7rem; }
-.lab-node-position {
-    position:absolute; top:0; right:1px; width:32px; height:32px; display:grid; place-items:center;
-    color:#52dda2; border-radius:6px; text-decoration:none;
+.lab-node-has-actions { position:relative; }
+.lab-node-has-actions > .lab-node .lab-node-main { padding-right:1.7rem; }
+.lab-node-has-actions:has(> .lab-node-actions > a + a) > .lab-node .lab-node-main { padding-right:3.7rem; }
+.lab-node-actions { position:absolute; top:0; right:1px; display:flex; }
+.lab-node-action {
+    width:32px; height:32px; display:grid; place-items:center; border-radius:6px; text-decoration:none;
 }
+.lab-node-position { color:#52dda2; }
 .lab-node-position:hover,.lab-node-position:focus-visible { color:#a2f2cd; background:#244337; }
+.lab-node-proxmox { color:#92b7ed; }
+.lab-node-proxmox:hover,.lab-node-proxmox:focus-visible { color:#edf4ff; background:#234b7d; }
 .lab-node-icon { color:#8db8ef; }
 .lab-dot { width:7px; height:7px; border-radius:50%; background:#8494af; flex-shrink:0; }
 .lab-dot.live { background:#52dda2; }.lab-dot.offline { background:#fb8192; }

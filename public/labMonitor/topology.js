@@ -233,6 +233,16 @@
         return link;
     }
 
+    function proxmoxLink(item,classes,label='') {
+        const link=anchor(label,item.managementUrl,classes);
+        link.title='Ouvrir Proxmox pour '+item.label;
+        link.setAttribute('aria-label',link.title);
+        link.target='_blank';
+        link.rel='noopener noreferrer';
+        link.prepend(icon('arrow-up-right-from-square',label?'me-1':''));
+        return link;
+    }
+
     function runningJobs(id) {
         return data.jobs.filter(job=>job.node===id&&running.has(job.state));
     }
@@ -367,6 +377,7 @@
         field('Tâches en cours',data.jobs.filter(job=>job.node===item.id&&active.has(job.state))
             .map(job=>(job.project??'')+' · '+job.action+' · '+(states[job.state]??job.state)));
         const links=element('div','d-flex gap-2 flex-wrap mt-2');
+        if (item.managementUrl) links.append(proxmoxLink(item,'btn btn-sm btn-dark','Ouvrir Proxmox'));
         links.append(anchor('Modifier la fiche','/lab-monitor/inventory?section=equipment&edit='+encodeURIComponent(item.edit),'btn btn-sm btn-secondary'));
         if (machine) links.append(anchor('Historique des mesures','/lab-monitor/?equipment='+encodeURIComponent(item.history)+'#historyTitle','btn btn-sm btn-secondary'));
         const related=element('div','d-flex flex-wrap gap-2 mb-2');
@@ -457,9 +468,12 @@
         }
         button.addEventListener('click',()=>selectItem(item.id));
         wrapper.append(button);
-        if (item.positionRecent) {
-            wrapper.classList.add('lab-node-has-position');
-            wrapper.append(positionLink(item,'lab-node-position'));
+        if (item.positionRecent || item.managementUrl) {
+            const actions=element('div','lab-node-actions');
+            if (item.positionRecent) actions.append(positionLink(item,'lab-node-action lab-node-position'));
+            if (item.managementUrl) actions.append(proxmoxLink(item,'lab-node-action lab-node-proxmox'));
+            wrapper.classList.add('lab-node-has-actions');
+            wrapper.append(actions);
         }
         elements.set(item.id,button);
         const nested=children.get(item.id)??[];

@@ -143,6 +143,7 @@ final class Topology
                 Inventory::token($id,'equipment',$key),
                 encrypt($id,$key),
             ];
+            $managementIp=$managementIps[$id]??null;
             $site=$record['EQU_N_SIT_ID'];
             $zone=$record['EQU_N_ZON_ID'];
             $equType=$types[$record['EQU_N_EQT_ID']]['EQT_CH_NAME']??'Équipement';
@@ -155,7 +156,9 @@ final class Topology
                 'brand'=>$record['EQU_CH_BRAND_LABEL'],'model'=>$record['EQU_CH_MODEL'],'disposition'=>$record['EQU_CH_DISPOSITION'],
                 'dispositionLabel'=>Inventory::CHOICES['disposition'][$record['EQU_CH_DISPOSITION']]??null,
                 'edit'=>$tokens[$id][0],'history'=>$tokens[$id][1],'adb'=>$adb,'adbLive'=>$androidRecent && $adb!==null && $adb['state']==='device',
-                'state'=>$state,'managementIp'=>$managementIps[$id]??null,'networkProbe'=>$probe,'deviceReporting'=>$item['device_reporting']??false,
+                'state'=>$state,'managementIp'=>$managementIp,
+                'managementUrl'=>$managementIp===null?null:'https://'.$managementIp.':8006/',
+                'networkProbe'=>$probe,'deviceReporting'=>$item['device_reporting']??false,
                 'positionRecent'=>isset($recentPositions[$id]) && ($item['device_reporting']??false),
                 'machine'=>(($item['device_reporting']??false) || $isCentral || $record['EQU_CH_MACHINE_ID']!==null || $homeAssistant || ($host!==null && $probe===null) || $vm!==null)?[
                     'state'=>$state,'sample'=>$last,'received'=>$item['received']??null,'ping'=>$item['ping']??null,'agent_live'=>$agentFresh,
