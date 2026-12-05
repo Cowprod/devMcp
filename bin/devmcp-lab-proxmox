@@ -8,7 +8,7 @@ use Cowprod\DevMcp\LabMonitor\Proxmox;
 
 try {
     $config=require '/etc/devmcp-admin/lab-monitor.php';
-    $targets=require '/etc/devmcp-admin/lab-monitor-proxmox.php';
+    $targets=require Proxmox::TARGETS_PATH;
     if (Proxmox::collect($config,$targets)===0)
         throw new RuntimeException('Aucun équipement Proxmox relevé.');
 } catch (Throwable $error) {

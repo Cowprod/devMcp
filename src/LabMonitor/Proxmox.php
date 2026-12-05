@@ -10,6 +10,24 @@ use Symfony\Component\Process\Process;
 
 final class Proxmox
 {
+    public const TARGETS_PATH = '/etc/devmcp-admin/lab-monitor-proxmox.php';
+
+    public static function managementAddresses(array $hosts): array
+    {
+        $addresses = [];
+        foreach ($hosts as $host) {
+            $ip = $host['ip'] ?? null;
+            if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4))
+                continue;
+            foreach ($host['equipment'] ?? [] as $resource => [$id]) {
+                // Guests share this API endpoint but have their own network addresses.
+                if (str_starts_with($resource, 'node/'))
+                    $addresses[$id] = $ip;
+            }
+        }
+        return $addresses;
+    }
+
     public static function resources(array $host): array
     {
         if (!filter_var($host['ip'],FILTER_VALIDATE_IP,FILTER_FLAG_IPV4) || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/D',$host['name']))

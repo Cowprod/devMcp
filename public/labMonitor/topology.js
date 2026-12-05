@@ -87,6 +87,7 @@
     }
     function kind(item) { return item.kind.toLowerCase(); }
     function ip(item) {
+        if (item.managementIp) return {address:item.managementIp};
         const addresses=item.machine?.host?.facts.addresses??[];
         if (item.networkProbe?.fresh && item.networkProbe.ips.length)
             return {address:item.networkProbe.ips[0]};
@@ -301,6 +302,7 @@
         field('Utilisateur',item.user);
         field('Matériel',[item.brand,item.model].filter(Boolean).join(' · '));
         field('Description',item.description);
+        field('Adresse de gestion Proxmox',item.managementIp);
         field('Services',item.services.map(service=>[service.name,service.protocol,service.port].filter(Boolean).join(' · ')));
         if (item.networkProbe) {
             const probe=item.networkProbe;

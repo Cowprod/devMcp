@@ -10,6 +10,8 @@ final class Topology
     public static function snapshot(array $config,array &$tokens=[]): array
     {
         $key=$config['history_key'];
+        $managementIps=is_readable(Proxmox::TARGETS_PATH)
+            ? Proxmox::managementAddresses(require Proxmox::TARGETS_PATH) : [];
         $dashboard=array_column(Dashboard::snapshot($config,true),null,'equipment_id');
         $db=Store::connect($config,'telemetry_read');
         $observations=[];
@@ -153,7 +155,7 @@ final class Topology
                 'brand'=>$record['EQU_CH_BRAND_LABEL'],'model'=>$record['EQU_CH_MODEL'],'disposition'=>$record['EQU_CH_DISPOSITION'],
                 'dispositionLabel'=>Inventory::CHOICES['disposition'][$record['EQU_CH_DISPOSITION']]??null,
                 'edit'=>$tokens[$id][0],'history'=>$tokens[$id][1],'adb'=>$adb,'adbLive'=>$androidRecent && $adb!==null && $adb['state']==='device',
-                'state'=>$state,'networkProbe'=>$probe,'deviceReporting'=>$item['device_reporting']??false,
+                'state'=>$state,'managementIp'=>$managementIps[$id]??null,'networkProbe'=>$probe,'deviceReporting'=>$item['device_reporting']??false,
                 'positionRecent'=>isset($recentPositions[$id]) && ($item['device_reporting']??false),
                 'machine'=>(($item['device_reporting']??false) || $isCentral || $record['EQU_CH_MACHINE_ID']!==null || $homeAssistant || ($host!==null && $probe===null) || $vm!==null)?[
                     'state'=>$state,'sample'=>$last,'received'=>$item['received']??null,'ping'=>$item['ping']??null,'agent_live'=>$agentFresh,
