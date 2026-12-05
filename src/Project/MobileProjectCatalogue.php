@@ -61,13 +61,21 @@ final class MobileProjectCatalogue
 
     private function remoteBuilds(): array
     {
-        $sql="SELECT j.id AS job_id,j.project_id,j.operation,j.state AS status,j.created_at,j.claimed_at AS started_at,j.finished_at,j.result_json,
-            JSON_UNQUOTE(JSON_EXTRACT(j.request_json,'$.package.revision')) AS source_revision,
-            JSON_UNQUOTE(JSON_EXTRACT(j.request_json,'$.arguments.target')) AS requested_target
-            FROM dm_remote_project_job j JOIN dm_remote_project p ON p.project_id=j.project_id AND p.machine_id=j.machine_id
-            WHERE j.operation IN ('ios_build','android_build') AND NOT EXISTS (
-                SELECT 1 FROM dm_remote_project_job n JOIN dm_remote_project np ON np.project_id=n.project_id AND np.machine_id=n.machine_id WHERE n.project_id=j.project_id AND n.operation=j.operation
-                AND (n.created_at>j.created_at OR (n.created_at=j.created_at AND n.id>j.id)))";
+        $sql="WITH ranked_builds AS (
+            SELECT dm_remote_project_job.id, ROW_NUMBER() OVER (PARTITION BY dm_remote_project_job.project_id, dm_remote_project_job.operation
+                    ORDER BY dm_remote_project_job.created_at DESC, dm_remote_project_job.id DESC) AS position
+            FROM dm_remote_project_job
+            JOIN dm_remote_project ON dm_remote_project.project_id=dm_remote_project_job.project_id
+                AND dm_remote_project.machine_id=dm_remote_project_job.machine_id
+            WHERE dm_remote_project_job.operation IN ('ios_build','android_build')
+        )
+        SELECT dm_remote_project_job.id AS job_id, dm_remote_project_job.project_id, dm_remote_project_job.operation,
+            dm_remote_project_job.state AS status, dm_remote_project_job.created_at, dm_remote_project_job.claimed_at AS started_at,
+            dm_remote_project_job.finished_at, dm_remote_project_job.result_json,
+            JSON_UNQUOTE(JSON_EXTRACT(dm_remote_project_job.request_json,'$.package.revision')) AS source_revision,
+            JSON_UNQUOTE(JSON_EXTRACT(dm_remote_project_job.request_json,'$.arguments.target')) AS requested_target
+        FROM dm_remote_project_job JOIN ranked_builds ON ranked_builds.id=dm_remote_project_job.id
+        WHERE ranked_builds.position=1";
         $rows=[];
         foreach($this->db->query($sql)->fetchAll(PDO::FETCH_ASSOC) as $row){
             $result=$row['result_json']===null?[]:json_decode($row['result_json'],true,32,JSON_THROW_ON_ERROR);
@@ -79,13 +87,36 @@ final class MobileProjectCatalogue
 
     private function remoteSources(): array
     {
-        $sql="SELECT j.project_id,JSON_UNQUOTE(JSON_EXTRACT(j.request_json,'$.package.revision')) AS revision
-            FROM dm_remote_project_job j JOIN dm_remote_project p ON p.project_id=j.project_id AND p.machine_id=j.machine_id
-            WHERE JSON_EXTRACT(j.request_json,'$.package.revision') IS NOT NULL AND NOT EXISTS (
-                SELECT 1 FROM dm_remote_project_job n JOIN dm_remote_project np ON np.project_id=n.project_id AND np.machine_id=n.machine_id WHERE n.project_id=j.project_id
-                AND JSON_EXTRACT(n.request_json,'$.package.revision') IS NOT NULL
-                AND (n.created_at>j.created_at OR (n.created_at=j.created_at AND n.id>j.id)))";
-        return array_column($this->db->query($sql)->fetchAll(PDO::FETCH_ASSOC),'revision','project_id');
+        // A request can contain a large build package. Read the metadata first
+        // and inspect package JSON only until the newest revision is found.
+        $jobs=$this->db->query("SELECT dm_remote_project_job.id, dm_remote_project_job.project_id,
+            dm_remote_project_job.machine_id, dm_remote_project_job.state, dm_remote_project_job.created_at
+            FROM dm_remote_project_job
+            JOIN dm_remote_project ON dm_remote_project.project_id=dm_remote_project_job.project_id
+                AND dm_remote_project.machine_id=dm_remote_project_job.machine_id
+            ORDER BY dm_remote_project_job.project_id, dm_remote_project_job.created_at DESC, dm_remote_project_job.id DESC")
+            ->fetchAll(PDO::FETCH_ASSOC);
+        $select="SELECT JSON_UNQUOTE(JSON_EXTRACT(request_json,'$.package.revision')) AS revision
+            FROM dm_remote_project_job WHERE machine_id=? AND created_at=? AND id=?";
+        $revision=$this->db->prepare($select.' AND state=?');
+        $afterStateChange=$this->db->prepare($select);
+        $sources=[];
+        foreach ($jobs as $job) {
+            if (isset($sources[$job['project_id']]))
+                continue;
+            $key=[$job['machine_id'], $job['created_at'], $job['id']];
+            $revision->execute([...$key, $job['state']]);
+            $row=$revision->fetch(PDO::FETCH_ASSOC);
+            $revision->closeCursor();
+            if ($row===false) {
+                $afterStateChange->execute($key);
+                $row=$afterStateChange->fetch(PDO::FETCH_ASSOC);
+                $afterStateChange->closeCursor();
+            }
+            if (isset($row['revision']))
+                $sources[$job['project_id']]=$row['revision'];
+        }
+        return $sources;
     }
 
     private function configuration(string $project,bool $remote,?string $revision): array

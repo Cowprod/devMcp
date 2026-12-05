@@ -83,6 +83,6 @@ try {
     });
     exit($process->getExitCode() ?? 1);
 } catch (Throwable $exception) {
-    fwrite(STDERR, 'devMcp service unavailable: ', get_class($exception), "\n");
+    fwrite(STDERR, 'devMcp service unavailable: '.get_class($exception).PHP_EOL);
     exit(1);
 }
