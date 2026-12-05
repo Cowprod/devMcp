@@ -1,0 +1,10 @@
+[Unit]
+Description=Actualisation de la carte Lab Monitor pour MCP
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

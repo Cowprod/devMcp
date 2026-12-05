@@ -1,0 +1,13 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Cowprod\DevMcp\LabMonitor\McpSnapshot;
+use Cowprod\DevMcp\LabMonitor\Topology;
+
+require dirname(__DIR__).'/vendor/autoload.php';
+
+$config = require '/etc/devmcp-admin/lab-monitor.php';
+$config['history_key'] = require '/etc/devmcp-admin/lab-monitor-history.php';
+McpSnapshot::publish(Topology::snapshot($config));

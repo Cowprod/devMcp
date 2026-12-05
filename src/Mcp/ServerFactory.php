@@ -15,6 +15,7 @@ final class ServerFactory
         ?SessionStoreInterface $sessionStore = null,
         ?HostTools $hostTools = null,
         ?\Closure $projectToolsFactory = null,
+        ?LabMonitorTools $labMonitorTools = null,
     ): Server {
         $hostTools ??= new HostTools();
         $actionInputSchema = [
@@ -302,6 +303,21 @@ final class ServerFactory
         }
         if ($projectToolsFactory !== null) {
             $builder->setReferenceHandler(new FreshProjectToolsHandler($projectToolsFactory));
+        }
+
+        if ($labMonitorTools !== null) {
+            $builder->addTool(
+                [$labMonitorTools, 'read'],
+                'lab_monitor_read',
+                description: 'Consulte la carte privée du Lab Monitor en lecture seule. Commencer par overview (sites, zones et index des équipements), puis sélectionner une section. Equipment inclut IP, services, périphériques et métriques horodatées. Relations décrit les liens déclarés et observés. Jobs et traffic séparent l’activité devMCP de la collecte HTTPS. Events et alerts donnent le journal et les alertes.',
+                annotations: new ToolAnnotations(readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false),
+                inputSchema: ['type' => 'object', 'properties' => [
+                    'section' => ['type' => 'string', 'enum' => ['overview', 'equipment', 'relations', 'jobs', 'traffic', 'events', 'alerts']],
+                    'equipment' => ['type' => ['string', 'null'], 'maxLength' => 180, 'description' => 'ID de la carte ou partie du nom de l’équipement. Applicable aux sections détaillées.'],
+                    'offset' => ['type' => 'integer', 'minimum' => 0, 'description' => 'Reprendre à next_offset pour lire la page suivante.'],
+                    'limit' => ['type' => ['integer', 'null'], 'minimum' => 1, 'maximum' => 50],
+                ], 'additionalProperties' => false],
+            );
         }
 
         return $builder->build();

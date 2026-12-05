@@ -117,4 +117,5 @@ done
 systemctl daemon-reload
 systemctl enable --now devmcp-lab-sample.timer
 systemctl start devmcp-lab-sample.service
+bash "$source_root/deploy/lab-monitor/install-mcp-snapshot.sh"
 echo "Pilote Lab Monitor installé"

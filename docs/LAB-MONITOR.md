@@ -35,3 +35,17 @@ Les agents fournissent l’activité GPU et les températures lorsque le pilote 
 Le fichier privé `lab-monitor-network.php` associe les équipements sans agent à des contrôles TCP explicitement configurés. Le test se limite aux adresses résolues dans le sous-réseau déclaré. Il fournit l’adresse et la joignabilité du service. La mesure du débit d’un NAS requiert les compteurs d’une interface du NAS ou du port du switch correspondant.
 
 L’inventaire des interfaces prévoit le nom d’interface, la source du débit, le switch et son port. Ces champs servent à préparer le raccordement d’une source. Les équipements sans configuration de collecte gardent leur état réseau existant.
+
+### Consultation de la carte dans MCP
+
+`lab_monitor_read` est enregistré sur le tunnel MCP quand la publication privée du Lab est installée.
+Commencer par `{"section":"overview"}` pour lire l’arborescence et les identifiants de carte.
+Les sections `equipment`, `relations`, `jobs`, `traffic`, `events` et `alerts` peuvent
+être filtrées par identifiant ou nom d’équipement et paginées avec `next_offset`.
+Les mesures conservent leurs horodatages. `stale` indique que la publication a plus de 45 secondes.
+`traffic` désigne la collecte HTTPS du Lab et les compteurs d’interfaces figurent dans `equipment`.
+
+Le timer `devmcp-lab-mcp-snapshot.timer` publie atomiquement la même topologie que le tableau de bord,
+avec un accès en lecture pour le compte du tunnel, toutes les quinze secondes environ.
+Les jetons des formulaires web et les coordonnées GPS restent dans le périmètre web.
+Les liens publiés sont limités à leur adresse sans paramètres ni fragment.

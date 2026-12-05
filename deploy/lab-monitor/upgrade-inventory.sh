@@ -83,4 +83,5 @@ systemctl reload php8.3-fpm
 systemctl reload nginx
 systemctl is-active --quiet nginx php8.3-fpm devmcp-tunnel
 trap - ERR
+bash "$source_root/deploy/lab-monitor/install-mcp-snapshot.sh"
 echo "Inventaire Lab Monitor déployé. Sauvegarde $backup"

@@ -1,0 +1,19 @@
+[Unit]
+Description=Publication en lecture seule de la carte Lab Monitor pour MCP
+After=mariadb.service
+
+[Service]
+Type=oneshot
+User=www-data
+Group=devmcp
+SupplementaryGroups=www-data
+RuntimeDirectory=devmcp-lab-mcp
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+TimeoutStartSec=15s
+ExecStart=/usr/bin/php /opt/devmcp-lab-monitor/current/bin/devmcp-lab-mcp-snapshot
