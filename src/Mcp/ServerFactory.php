@@ -210,6 +210,34 @@ final class ServerFactory
                     'additionalProperties' => false,
                 ],
             )
+            ->addTool(
+                [$tools, 'workspaceUploadImport'],
+                'workspace_upload_import',
+                description: 'Prépare un fichier joint ou une URL HTTPS publique pour un workspace Git local. Fournir une seule source. Renvoie upload_id et SHA-256. Utiliser workspace_upload_commit pour publier le fichier. Taille maximale de 20 Mio.',
+                annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true),
+                inputSchema: [
+                    'type' => 'object',
+                    'properties' => [
+                        'project' => ['type' => 'string', 'description' => 'Identifiant du workspace local cible.'],
+                        'path' => ['type' => 'string', 'description' => 'Chemin relatif de destination dans le workspace. Le dossier parent doit exister.'],
+                        'file' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'download_url' => ['type' => 'string'],
+                                'file_id' => ['type' => 'string'],
+                                'mime_type' => ['type' => 'string'],
+                                'file_name' => ['type' => 'string'],
+                            ],
+                            'required' => ['download_url', 'file_id'],
+                            'additionalProperties' => false,
+                        ],
+                        'url' => ['type' => 'string', 'description' => 'URL HTTPS publique pointant directement vers le fichier.'],
+                    ],
+                    'required' => ['project', 'path'],
+                    'additionalProperties' => false,
+                ],
+                meta: ['openai/fileParams' => ['file']],
+            )
             ->addTool([$tools,'componentList'],'component_list',description:'List locally managed frontend components.',annotations:new ToolAnnotations(readOnlyHint:true))
             ->addTool([$tools,'componentInstall'],'component_install',description:'Copy a versioned frontend component from its local trusted workspace; no network transfer.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:true),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string'],'component'=>['type'=>'string'],'sha'=>['type'=>'string']],'required'=>['project','component','sha'],'additionalProperties'=>false])
             ->addTool([$tools,'themeInstall'],'theme_install',description:'Install, update or switch theme from its local built workspace at the exact SHA. Optional theme selects a replacement atomically. Local public directory only.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:true),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string'],'sha'=>['type'=>'string'],'theme'=>['type'=>'string']],'required'=>['project','sha'],'additionalProperties'=>false])

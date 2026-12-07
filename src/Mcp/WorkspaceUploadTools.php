@@ -9,6 +9,50 @@ use RuntimeException;
 final class WorkspaceUploadTools {
     public function __construct(private readonly ProjectRegistry $projects) {}
 
+    public const MAX_BYTES = 20 * 1024 * 1024;
+    private const CHUNK_BYTES = 48 * 1024;
+
+    public function import(string $project, string $path, ?array $file, ?string $url): array
+    {
+        if (($file === null) === ($url === null)) {
+            throw new ToolCallException('Provide exactly one source: file or url');
+        }
+        $source = $file === null ? $url : ($file['download_url'] ?? null);
+        if (!is_string($source) || ($file !== null && (!is_string($file['file_id'] ?? null) || $file['file_id'] === ''))) {
+            throw new ToolCallException('Invalid file attachment');
+        }
+        $root = $this->projects->get($project)->root;
+        if (!$this->validPath($path) || !is_writable($root)) {
+            throw new ToolCallException('Invalid destination or workspace is read-only');
+        }
+
+        $bytes = (new WorkspaceUploadDownload())->fetch($source);
+        $size = strlen($bytes);
+        $sha256 = hash('sha256', $bytes);
+        $upload = $this->transfer($project, 'begin', path: $path, mode: 'persistent', size: $size, sha256: $sha256);
+        $id = $upload['upload_id'];
+        try {
+            for ($offset = 0; $offset < $size; $offset += self::CHUNK_BYTES) {
+                $this->transfer($project, 'chunk', $id, data: base64_encode(substr($bytes, $offset, self::CHUNK_BYTES)));
+            }
+        } catch (\Throwable $error) {
+            try {
+                $this->transfer($project, 'abort', $id);
+            } catch (\Throwable) {
+                // Expired staging files are cleaned by the existing upload workflow.
+            }
+            throw $error;
+        }
+        return [
+            'upload_id' => $id,
+            'path' => $path,
+            'size' => $size,
+            'sha256' => $sha256,
+            'status' => 'staged',
+            'next_tool' => 'workspace_upload_commit',
+        ];
+    }
+
     public function transfer(string $project, string $operation, ?string $upload_id = null, ?string $path = null, ?string $mode = null, ?int $size = null, ?string $sha256 = null, ?string $data = null, bool $overwrite = false, ?string $commitMode = null): array {
         $root = $this->projects->get($project)->root;
         $base = $root . '/.devmcp-uploads';
@@ -17,12 +61,12 @@ final class WorkspaceUploadTools {
         if (realpath($base) !== $base) throw new RuntimeException('Unsafe upload directory');
         if ($operation === 'begin') {
             $this->cleanupExpired($base);
-            if (!in_array($mode, ['temporary', 'persistent'], true) || !is_int($size) || $size < 0 || $size > 20971520 || !is_string($sha256) || !preg_match('/^[a-f0-9]{64}$/D', $sha256)) throw new RuntimeException('Invalid upload metadata');
+            if (!in_array($mode, ['temporary', 'persistent'], true) || !is_int($size) || $size < 0 || $size > self::MAX_BYTES || !is_string($sha256) || !preg_match('/^[a-f0-9]{64}$/D', $sha256)) throw new RuntimeException('Invalid upload metadata');
             if ($mode === 'persistent' && !$this->validPath($path)) throw new RuntimeException('Invalid destination');
             $id = bin2hex(random_bytes(16));
             $meta = ['path'=>$path,'mode'=>$mode,'size'=>$size,'sha256'=>$sha256,'offset'=>0,'overwrite'=>$overwrite,'created'=>time()];
             if (file_put_contents("$base/$id.json", json_encode($meta, JSON_THROW_ON_ERROR), LOCK_EX) === false || file_put_contents("$base/$id.part", '', LOCK_EX) === false) throw new RuntimeException('Upload initialization failed');
-            return ['upload_id'=>$id,'max_chunk_bytes'=>49152,'next_offset'=>0];
+            return ['upload_id'=>$id,'max_chunk_bytes'=>self::CHUNK_BYTES,'next_offset'=>0];
         }
         if (!is_string($upload_id) || !preg_match('/^[a-f0-9]{32}$/D', $upload_id)) throw new RuntimeException('Invalid upload ID');
         $metaPath = "$base/$upload_id.json"; $part = "$base/$upload_id.part";
@@ -39,7 +83,7 @@ final class WorkspaceUploadTools {
             if ($operation === 'chunk') {
                 if (!is_string($data) || $data === '' || strlen($data) > 65536 || !preg_match('/^[A-Za-z0-9+\/]*={0,2}$/D', $data)) throw new RuntimeException('Invalid base64 chunk');
                 $bytes = base64_decode($data, true);
-                if ($bytes === false || strlen($bytes) > 49152 || ($meta['offset'] + strlen($bytes)) > $meta['size']) throw new RuntimeException('Chunk exceeds upload limit');
+                if ($bytes === false || strlen($bytes) > self::CHUNK_BYTES || ($meta['offset'] + strlen($bytes)) > $meta['size']) throw new RuntimeException('Chunk exceeds upload limit');
                 if (filesize($part) !== $meta['offset']) throw new RuntimeException('Upload offset mismatch');
                 if (file_put_contents($part, $bytes, FILE_APPEND | LOCK_EX) !== strlen($bytes)) throw new RuntimeException('Chunk write failed');
                 $meta['offset'] += strlen($bytes);

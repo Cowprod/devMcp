@@ -58,6 +58,11 @@ final class ProjectTools
         );
     }
 
+    public function workspaceUploadImport(string $project, string $path, ?array $file = null, ?string $url = null): array
+    {
+        return (new WorkspaceUploadTools($this->projects))->import($project, $path, $file, $url);
+    }
+
     public function projectList(): array
     {
         return $this->projectInventory(true);

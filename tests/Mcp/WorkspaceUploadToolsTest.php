@@ -11,6 +11,7 @@ use Cowprod\DevMcp\Mcp\ProjectTools;
 use Cowprod\DevMcp\Mcp\WorkspaceUploadTools;
 use Cowprod\DevMcp\Tests\Support\McpWireClient;
 use Cowprod\DevMcp\Project\ProjectRegistry;
+use Mcp\Exception\ToolCallException;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -108,5 +109,25 @@ final class WorkspaceUploadToolsTest extends TestCase
     {
         $begin = $this->tool->transfer('test','begin',mode:'temporary',size:0,sha256:hash('sha256',''));
         self::assertTrue($this->tool->transfer('test','abort',upload_id:$begin['upload_id'])['aborted']);
+    }
+
+    public function testImportRequiresExactlyOneSource(): void
+    {
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('Provide exactly one source');
+        $this->tool->import('test', 'assets/icon.png', [
+            'file_id' => 'file_test', 'download_url' => 'https://example.org/file',
+        ], 'https://example.org/file');
+    }
+
+    public function testImportRejectsPrivateAddressesBeforeStaging(): void
+    {
+        try {
+            $this->tool->import('test', 'assets/icon.png', null, 'https://127.0.0.1/file');
+            self::fail('A private IP must not be used as an import source');
+        } catch (ToolCallException $error) {
+            self::assertStringContainsString('public HTTPS hostname', $error->getMessage());
+            self::assertDirectoryDoesNotExist($this->root . '/.devmcp-uploads');
+        }
     }
 }
