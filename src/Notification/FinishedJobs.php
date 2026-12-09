@@ -32,6 +32,9 @@ final class FinishedJobs
                 continue;
             }
             $job = $store->get($id);
+            if ($job->actionId === TestMail::ACTION) {
+                continue;
+            }
             if ($job->finishedAt !== null && in_array($job->status, self::TERMINAL, true)
                 && new DateTimeImmutable($job->finishedAt) >= $since) {
                 $result = [];
@@ -52,7 +55,9 @@ final class FinishedJobs
     {
         $deploymentTable = $cowprodDeployments ? 'V_DEPLOYMENTHISTORY' : 'dm_deployment';
         $queries = [
-            'project' => 'SELECT id, project_id AS project, operation AS action, state AS status, result_json, deployment_id FROM dm_remote_project_job WHERE finished_at >= ?',
+            'project' => "SELECT id, project_id AS project, operation AS action, state AS status, result_json, deployment_id
+                FROM dm_remote_project_job WHERE finished_at >= ?
+                AND (operation <> 'read' OR COALESCE(JSON_EXTRACT(request_json, '$.test_mail_source'), 0) <> 1)",
             'readonly' => 'SELECT j.id, j.deployment_id, d.project_id AS project, j.action_name AS action, j.state AS status FROM dm_remote_readonly_job j JOIN '.$deploymentTable.' d ON d.id=j.deployment_id WHERE j.finished_at >= ?',
             'hosting' => 'SELECT j.id, j.deployment_id, d.project_id AS project, j.action_name AS action, j.state AS status FROM dm_remote_hosting_job j JOIN '.$deploymentTable.' d ON d.id=j.deployment_id WHERE j.finished_at >= ?',
             'distributed' => "SELECT j.id, j.deployment_id, d.project_id AS project, j.action_id AS action, j.status FROM dm_job j JOIN {$deploymentTable} d ON d.id=j.deployment_id WHERE j.updated_at >= ? AND j.status IN ('succeeded','failed','cancelled','timed_out','expired','uncertain')",

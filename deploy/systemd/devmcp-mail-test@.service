@@ -1,0 +1,17 @@
+[Unit]
+Description=Send a test email for a devMCP job
+ConditionPathExists=/etc/devmcp/job-mail.json
+
+[Service]
+ExecStart=/usr/bin/php /opt/devmcp/bin/devmcp-mail-test-broker
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+StateDirectory=devmcp-mail-test
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RuntimeMaxSec=25s

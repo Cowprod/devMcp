@@ -62,7 +62,12 @@ final class RemoteTools
         return $this->startManaged($project, 'project.provision', []);
     }
 
-    private function startManaged(string $project, string $action, array $arguments): array
+    public function readForTestMail(string $project, string $path): array
+    {
+        return $this->startManaged($project, 'workspace.read', ['path' => $path], testMailSource: true);
+    }
+
+    private function startManaged(string $project, string $action, array $arguments, bool $testMailSource = false): array
     {
         $q = $this->projectQueue();
         $record = $q->project($project);
@@ -138,6 +143,9 @@ final class RemoteTools
                 \Cowprod\DevMcp\Project\RemoteProjectPackage::path($path);
             }
             $details['arguments'] = $arguments;
+        }
+        if ($testMailSource) {
+            $details['test_mail_source'] = 1;
         }
         return $q->enqueue($project, $operation, $details);
     }

@@ -1,0 +1,80 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+use Cowprod\DevMcp\Mcp\RemoteTools;
+use Cowprod\DevMcp\Notification\TestMail;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+try {
+    [$script, $recipient, $subject, $htmlPath] = $argv;
+    $args = TestMail::arguments(['recipient' => $recipient, 'subject' => $subject, 'html_path' => $htmlPath]
+        + (isset($argv[4]) ? ['text_path' => $argv[4]] : []));
+    $deployment = getenv('DEVMCP_MAIL_DEPLOYMENT');
+    $read = static fn(string $path): string => TestMail::read(getcwd(), $path);
+    if ($deployment !== false && $deployment !== '') {
+        $project = getenv('DEVMCP_PROJECT_ID');
+        $config = require (getenv('DEVMCP_CONFIG') ?: '/etc/devmcp/global.php');
+        $remote = RemoteTools::fromConfig($config)?->forDeployment($project, $deployment);
+        if ($remote === null) {
+            throw new RuntimeException('Managed deployment unavailable');
+        }
+        $deadline = hrtime(true) + 115_000_000_000;
+        $read = static function (string $path) use ($remote, $project, $deadline): string {
+            $job = $remote->readForTestMail($project, $path);
+            do {
+                $status = $remote->status($job['job_id']);
+                if ($status['status'] === 'succeeded') {
+                    $data = $status['result']['data'] ?? [];
+                    if (($data['path'] ?? null) !== $path || ($data['encoding'] ?? null) !== 'utf-8'
+                        || ($data['truncated'] ?? null) !== false) {
+                        throw new RuntimeException('Remote mail source is not complete UTF-8 text');
+                    }
+                    TestMail::validateBody($data['content'] ?? null);
+                    return $data['content'];
+                }
+                if (!in_array($status['status'], ['queued', 'claimed', 'running'], true)) {
+                    break;
+                }
+                usleep(500000);
+            } while (hrtime(true) < $deadline);
+            throw new RuntimeException('Remote mail source could not be read');
+        };
+    }
+
+    $html = $read($htmlPath);
+    $plain = isset($args['text_path']) ? $read($args['text_path']) : TestMail::plainText($html);
+    TestMail::validateBody($plain);
+    $request = json_encode([
+        'job_id' => getenv('DEVMCP_JOB_ID'), 'recipient' => $recipient, 'subject' => $subject,
+        'html' => base64_encode($html), 'plain' => base64_encode($plain),
+    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
+    if (strlen($request) > TestMail::WIRE_BYTES) {
+        throw new RuntimeException('Mail request too large');
+    }
+    $socket = @stream_socket_client(TestMail::SOCKET, $errno, $error, 3);
+    if ($socket === false) {
+        throw new RuntimeException('Central test-mail service unavailable');
+    }
+    try {
+        stream_set_timeout($socket, 25);
+        for ($offset = 0, $length = strlen($request); $offset < $length; $offset += $written) {
+            $written = fwrite($socket, substr($request, $offset));
+            if ($written === false || $written === 0) {
+                throw new RuntimeException('Cannot write test-mail request');
+            }
+        }
+        $receipt = json_decode((string) fgets($socket, 2048), true, 8, JSON_THROW_ON_ERROR);
+        if (!is_array($receipt) || !is_bool($receipt['smtp_accepted'] ?? null)) {
+            throw new RuntimeException('SMTP acceptance could not be confirmed');
+        }
+        echo json_encode($receipt, JSON_THROW_ON_ERROR), "\n";
+        exit($receipt['smtp_accepted'] ? 0 : 1);
+    } finally {
+        fclose($socket);
+    }
+} catch (Throwable) {
+    fwrite(STDERR, "Test mail could not complete; verify the source path, UTF-8 encoding and central service.\n");
+    exit(1);
+}

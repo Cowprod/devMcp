@@ -26,3 +26,8 @@ These are normative, not optional examples. Apply the current SQL naming, PHP he
 Existing nonconforming code is technical debt, not precedent for new code. Preserve compatibility and do not rename existing tables or refactor unrelated modules without an approved migration plan. Reuse existing registries and identifiers; never create a duplicate machine registry. Any exception (including append-only high-volume telemetry, retention and physical purge) must be explicitly documented and approved.
 
 Before committing, review the changed files against the applicable Cowprod standards and report any remaining deviations. Group related changes and tests in accordance with the CI policy above.
+
+## Test email
+
+- Send workspace galleries through the asynchronous `mail.test` action. Use the explicitly authorized test recipient and check the job output for `smtp_accepted`. Mailbox receipt and rendering need separate checks.
+- Keep SMTP credentials in the existing server configuration. The central UNIX socket is the only sender for this action. Remote agents use the managed workspace read operation and never receive SMTP credentials.

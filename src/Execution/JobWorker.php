@@ -33,10 +33,11 @@ final class JobWorker
         $projectLock = $this->store->acquireProjectLock($job->projectId);
 
         try {
-            $project = $this->projects->get($job->projectId);
-            $action = $project->getAction($job->actionId);
+            $mail = $job->actionId === \Cowprod\DevMcp\Notification\TestMail::ACTION;
+            $project = $mail && isset($job->arguments['_deployment']) ? null : $this->projects->get($job->projectId);
+            $action = $mail ? null : $project->getAction($job->actionId);
 
-            if ($action->target !== $job->target || $job->target !== $this->target) {
+            if (($action?->target ?? 'local') !== $job->target || $job->target !== $this->target) {
                 $this->store->finish(
                     $job->id,
                     'failed',
@@ -55,10 +56,24 @@ final class JobWorker
                 return true;
             }
 
-            $cwd = PathGuard::resolveDirectory($project->root, $action->cwd);
-            $argv = $action->buildArgv($job->arguments);
+            $environment = ['DEVMCP_JOB_ID'=>$job->id, 'DEVMCP_PROJECT_ID'=>$job->projectId];
+            if ($mail) {
+                $arguments = \Cowprod\DevMcp\Notification\TestMail::arguments(array_diff_key($job->arguments, ['_deployment' => true]));
+                $cwd = $project?->root ?? dirname(__DIR__, 2);
+                $argv = ['/usr/bin/php', dirname(__DIR__, 2) . '/bin/devmcp-mail-test',
+                    $arguments['recipient'], $arguments['subject'], $arguments['html_path']];
+                if (isset($arguments['text_path'])) {
+                    $argv[] = $arguments['text_path'];
+                }
+                $environment['DEVMCP_MAIL_DEPLOYMENT'] = $job->arguments['_deployment'] ?? false;
+                $timeout = 150;
+            } else {
+                $cwd = PathGuard::resolveDirectory($project->root, $action->cwd);
+                $argv = $action->buildArgv($job->arguments);
+                $timeout = $action->timeoutSeconds;
+            }
             \Cowprod\DevMcp\Android\ConnectedDevices::assertAction($job->actionId,$job->arguments,$this->androidDevices);
-            $process = new Process($argv, $cwd, ['DEVMCP_JOB_ID'=>$job->id,'DEVMCP_PROJECT_ID'=>$job->projectId], null, null);
+            $process = new Process($argv, $cwd, $environment, null, null);
             $started = hrtime(true) / 1_000_000_000;
 
             try {
@@ -87,14 +102,14 @@ final class JobWorker
                     }
 
                     $elapsed = (hrtime(true) / 1_000_000_000) - $started;
-                    if ($elapsed > $action->timeoutSeconds) {
+                    if ($elapsed > $timeout) {
                         $process->stop(1.0);
                         $this->drain($job->id, $process);
                         $this->finish(
                             $job,
                             'timed_out',
                             $process->getExitCode(),
-                            "Timeout après {$action->timeoutSeconds} s",
+                            "Timeout après {$timeout} s",
                         );
 
                         return true;

@@ -36,10 +36,24 @@ final class JobManager
         $action = $project->getAction($actionId);
         $normalizedArguments = $action->normalizeArguments($arguments);
 
+        return $this->enqueue($projectId, $actionId, $action->target, $normalizedArguments);
+    }
+
+    public function startTestMail(string $projectId, array $arguments, ?string $deployment): array
+    {
+        $normalized = \Cowprod\DevMcp\Notification\TestMail::arguments($arguments);
+        if ($deployment !== null) {
+            $normalized['_deployment'] = $deployment;
+        }
+        return $this->enqueue($projectId, \Cowprod\DevMcp\Notification\TestMail::ACTION, 'local', $normalized);
+    }
+
+    private function enqueue(string $projectId, string $actionId, string $target, array $normalizedArguments): array
+    {
         $job = JobRecord::create(
             $projectId,
             $actionId,
-            $action->target,
+            $target,
             $normalizedArguments,
         );
         $this->store->create($job);
@@ -49,7 +63,7 @@ final class JobManager
             'job_id' => $job->id,
             'project' => $projectId,
             'action' => $actionId,
-            'target' => $action->target,
+            'target' => $target,
             'argument_names' => array_keys($normalizedArguments),
         ]);
 

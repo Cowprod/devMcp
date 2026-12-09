@@ -275,6 +275,13 @@ update_stage=workspace-access
 advance
 update_stage=project-service-install
 /bin/sh /opt/devmcp/deploy/install-project-service-control.sh
+if [ -f /etc/devmcp/job-mail.json ]; then
+    advance
+    update_stage=mail-test-socket
+    install -m 0644 /opt/devmcp/deploy/systemd/devmcp-mail-test.socket /opt/devmcp/deploy/systemd/devmcp-mail-test@.service /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now devmcp-mail-test.socket
+fi
 advance
 update_stage=doctor
 DEVMCP_CONFIG=/etc/devmcp/global.php /usr/bin/php /opt/devmcp/bin/devmcp-doctor

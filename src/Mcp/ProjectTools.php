@@ -30,6 +30,7 @@ final class ProjectTools
         private readonly ?ProvisioningStore $provisioning = null,
         private readonly ?LocalWorkspaceProvisioner $localProvisioner = null,
         private readonly ?\Cowprod\DevMcp\Project\MobileProjectCatalogue $mobileCatalogue = null,
+        private readonly bool $testMailEnabled = false,
     ) {
     }
 
@@ -896,7 +897,13 @@ final class ProjectTools
     public function actionList(string $project,?string $deployment_id=null): array
     {
         $remote=$this->selectedRemote($project,$deployment_id);
-        if($remote!==null)return $remote->actions($project);
+        if ($remote !== null) {
+            $result = $remote->actions($project);
+            if ($this->testMailEnabled && !empty($remote->projectQueue()->project($project)['ready'])) {
+                $result['actions'][] = \Cowprod\DevMcp\Notification\TestMail::describe('remote');
+            }
+            return $result;
+        }
         if ($this->provisioning !== null && !isset($this->projects->all()[$project])) {
             try {
                 $record = $this->provisioning->get($project);
@@ -913,6 +920,9 @@ final class ProjectTools
         foreach ($definition->getActions() as $action) {
             $actions[] = $action->toPublicArray();
         }
+        if ($this->testMailEnabled) {
+            $actions[] = \Cowprod\DevMcp\Notification\TestMail::describe('local');
+        }
 
         return [
             'project' => $project,
@@ -926,6 +936,15 @@ final class ProjectTools
     public function actionDescribe(string $project, string $action,?string $deployment_id=null): array
     {
         $remote=$this->selectedRemote($project,$deployment_id);
+        if ($this->testMailEnabled && $action === \Cowprod\DevMcp\Notification\TestMail::ACTION) {
+            if ($remote === null) {
+                $this->localActionProject($project);
+                return \Cowprod\DevMcp\Notification\TestMail::describe('local');
+            }
+            if (!empty($remote->projectQueue()->project($project)['ready'])) {
+                return \Cowprod\DevMcp\Notification\TestMail::describe('remote');
+            }
+        }
         if($remote!==null)return $remote->action($project,$action);
         return $this->localActionDefinition($this->localActionProject($project), $action)->toPublicArray();
     }
@@ -942,7 +961,8 @@ final class ProjectTools
         ?string $deployment_id=null,
     ): array
     {
-        if ($this->selectedRemote($project,$deployment_id)!==null) {
+        if (($this->testMailEnabled && $action === \Cowprod\DevMcp\Notification\TestMail::ACTION)
+            || $this->selectedRemote($project,$deployment_id)!==null) {
             $this->rejectSynchronousAction($project, $action);
         }
         $projectDefinition = $this->localActionProject($project);
@@ -973,6 +993,17 @@ final class ProjectTools
         ?string $deployment_id=null,
     ): array {
         $remote=$this->selectedRemote($project,$deployment_id);
+        if ($this->testMailEnabled && $action === \Cowprod\DevMcp\Notification\TestMail::ACTION) {
+            if ($remote === null) {
+                $this->localActionProject($project);
+                return $this->jobs->startTestMail($project, $arguments, null);
+            }
+            $record = $remote->projectQueue()->project($project);
+            if (empty($record['ready']) || !preg_match('/^[a-f0-9]{32}$/D', $record['deployment_id'] ?? '')) {
+                throw new \Mcp\Exception\ToolCallException('mail.test requires a ready managed deployment');
+            }
+            return $this->jobs->startTestMail($project, $arguments, $record['deployment_id']);
+        }
         if($remote!==null)return $remote->start($project,$action,$arguments);
         $definition = $this->localActionProject($project);
         $this->localActionDefinition($definition, $action);

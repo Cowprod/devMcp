@@ -1,0 +1,86 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+use Cowprod\DevMcp\Notification\SmtpJobMail;
+use Cowprod\DevMcp\Notification\TestMail;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+$reply = static function (array $data): void {
+    echo json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), "\n";
+};
+$errorCode = 'mail_unavailable';
+try {
+    $raw = fgets(STDIN, TestMail::WIRE_BYTES + 2);
+    if (!is_string($raw) || strlen($raw) > TestMail::WIRE_BYTES || !str_ends_with($raw, "\n")) {
+        throw new RuntimeException('Invalid mail request');
+    }
+    $request = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+    $id = $request['job_id'] ?? '';
+    if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/D', $id)) {
+        throw new RuntimeException('Invalid job ID');
+    }
+    $recipient = $request['recipient'] ?? null;
+    $subject = $request['subject'] ?? null;
+    TestMail::validateRecipient($recipient);
+    TestMail::validateSubject($subject);
+    $html = base64_decode($request['html'] ?? '', true);
+    $plain = base64_decode($request['plain'] ?? '', true);
+    TestMail::validateBody($html);
+    TestMail::validateBody($plain);
+    if (trim($html) === '') {
+        throw new RuntimeException('Empty HTML');
+    }
+
+    $settings = json_decode(file_get_contents('/etc/devmcp/job-mail.json'), true, 16, JSON_THROW_ON_ERROR);
+    $allowed = $settings['test_recipients'] ?? [$settings['recipient']];
+    if (!is_array($allowed) || !in_array($recipient, $allowed, true)) {
+        $errorCode = 'recipient_not_allowed';
+        throw new RuntimeException('Recipient outside test allowlist');
+    }
+    $mail = new SmtpJobMail($settings['username'], $settings['password'], $recipient);
+    $directory = '/var/lib/devmcp-mail-test';
+    $lock = fopen($directory . '/lock', 'c');
+    if ($lock === false || !flock($lock, LOCK_EX)) {
+        throw new RuntimeException('Cannot lock test-mail state');
+    }
+    try {
+        $file = $directory . '/attempts.json';
+        $attempts = is_file($file) ? json_decode(file_get_contents($file), true, 8, JSON_THROW_ON_ERROR) : [];
+        if (isset($attempts[$id]['result'])) {
+            $reply($attempts[$id]['result']);
+            exit(0);
+        }
+        if (isset($attempts[$id])) {
+            $errorCode = 'smtp_acceptance_unknown';
+            throw new RuntimeException('Previous attempt has no receipt');
+        }
+        $now = time();
+        $recent = array_filter($attempts, static fn(array $a): bool => $a['time'] > $now - 300);
+        if (count($recent) >= 5 || array_filter($recent, static fn(array $a): bool => $a['time'] > $now - 15) !== []) {
+            $errorCode = 'test_mail_rate_limited';
+            throw new RuntimeException('Rate limit reached');
+        }
+        $attempts = array_filter($attempts, static fn(array $a): bool => $a['time'] > $now - 86400);
+        $write = static function (array $state) use ($file): void {
+            $json = json_encode($state, JSON_THROW_ON_ERROR);
+            if (file_put_contents($file . '.tmp', $json) !== strlen($json) || !rename($file . '.tmp', $file)) {
+                throw new RuntimeException('Cannot persist SMTP attempt');
+            }
+        };
+        $attempts[$id] = ['time' => $now];
+        $write($attempts);
+        $errorCode = 'smtp_acceptance_unknown';
+        $messageId = $mail->sendAlternative($subject, $plain, $html);
+        $result = ['smtp_accepted' => true, 'recipient_delivery_confirmed' => false, 'message_id' => $messageId];
+        $attempts[$id]['result'] = $result;
+        $write($attempts);
+        $reply($result);
+    } finally {
+        fclose($lock);
+    }
+} catch (Throwable) {
+    $reply(['smtp_accepted' => false, 'error_code' => $errorCode]);
+    exit(1);
+}

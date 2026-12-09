@@ -43,6 +43,39 @@ final class SmtpJobMail
             . "Message-ID: <$messageId>\r\nSubject: $subject\r\n"
             . "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n$body";
 
+        $this->transmit($message);
+    }
+
+    public function sendAlternative(string $subject, string $text, string $html): string
+    {
+        [$id, $message] = $this->composeAlternative($subject, $text, $html);
+        $this->transmit($message, requireAcceptance: true);
+        return $id;
+    }
+
+    /** @return array{string, string} Message-ID and MIME payload. */
+    public function composeAlternative(string $subject, string $text, string $html): array
+    {
+        TestMail::validateSubject($subject);
+        TestMail::validateBody($text);
+        TestMail::validateBody($html);
+        $domain = substr(strrchr($this->username, '@'), 1);
+        $id = 'devmcp.test.' . bin2hex(random_bytes(16)) . '@' . $domain;
+        $boundary = 'devmcp-' . bin2hex(random_bytes(18));
+        $encodedSubject = mb_encode_mimeheader($subject, 'UTF-8', 'B', "\r\n", 9);
+        $message = "From: <{$this->username}>\r\nTo: <{$this->recipient}>\r\n"
+            . 'Date: ' . gmdate(DATE_RFC2822) . "\r\n"
+            . "Message-ID: <$id>\r\nSubject: $encodedSubject\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: multipart/alternative; boundary=\"$boundary\"\r\n\r\n";
+        foreach (['plain' => $text, 'html' => $html] as $type => $body) {
+            $message .= "--$boundary\r\nContent-Type: text/$type; charset=UTF-8\r\n"
+                . "Content-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body));
+        }
+        return ["<$id>", $message . "--$boundary--\r\n"];
+    }
+
+    private function transmit(string $message, bool $requireAcceptance = false): void
+    {
         $stream = fopen('php://temp', 'w+b');
         fwrite($stream, $message);
         rewind($stream);
@@ -64,6 +97,9 @@ final class SmtpJobMail
             ]);
             if (curl_exec($curl) === false) {
                 throw new RuntimeException('SMTP delivery failed with cURL code ' . curl_errno($curl));
+            }
+            if ($requireAcceptance && curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 250) {
+                throw new RuntimeException('SMTP acceptance could not be confirmed');
             }
         } finally {
             fclose($stream);

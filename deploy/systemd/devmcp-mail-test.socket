@@ -1,0 +1,13 @@
+[Unit]
+Description=Private devMCP test mail socket
+ConditionPathExists=/etc/devmcp/job-mail.json
+
+[Socket]
+ListenStream=/run/devmcp-mail-test.sock
+SocketGroup=devmcp
+SocketMode=0660
+Accept=yes
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
