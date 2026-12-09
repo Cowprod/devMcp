@@ -68,6 +68,11 @@ try {
         exit(0);
     }
 
+    $sharedActionTemplates = require dirname(__DIR__) . '/config/shared-actions.php';
+    foreach (SqlProjectConfiguration::SASS_ACTIONS as $id) {
+        $legacyActions[$id] ??= $sharedActionTemplates[$id];
+    }
+
     // Add existing provisioned local workspaces, including those created
     // before SQL cutover. Remote deployments are already represented in SQL.
     $hostname = gethostname();

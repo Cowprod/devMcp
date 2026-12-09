@@ -273,10 +273,11 @@ final class ProjectCreationEndToEndTest extends TestCase
         self::assertSame('active', $entry[0]['provisioning_state']);
         self::assertSame(count(SqlProjectConfiguration::DEFAULT_ACTIONS), $entry[0]['action_count']);
         self::assertSame($workspace, $entry[0]['workspace']);
-        self::assertCount(
-            count(SqlProjectConfiguration::DEFAULT_ACTIONS),
-            $this->tools->actionList('bakery-e2e')['actions']
-        );
+        $actions = $this->tools->actionList('bakery-e2e')['actions'];
+        self::assertCount(count(SqlProjectConfiguration::DEFAULT_ACTIONS), $actions);
+        foreach (['sass.version', 'sass.prepare', 'sass.build'] as $action) {
+            self::assertContains($action, array_column($actions, 'id'));
+        }
         // The same long-lived MCP runtime must execute a fresh project's action.
         self::assertTrue($this->tools->actionRun('bakery-e2e', 'git.status')['ok']);
 

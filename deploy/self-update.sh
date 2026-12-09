@@ -211,6 +211,16 @@ sql_cutover=0
 case "$sql_import_output" in
     *"SQL registry READY"*) sql_cutover=1 ;;
 esac
+# Register default Sass templates before migrations validate the default actions.
+advance
+update_stage=sass-install
+mkdir -p /opt/devmcp-tools/dart-sass
+if [ ! -x /opt/devmcp-tools/dart-sass/node_modules/.bin/sass ] || [ "$(/opt/devmcp-tools/dart-sass/node_modules/.bin/sass --version)" != 1.94.2 ]; then
+    /usr/bin/npm install --prefix /opt/devmcp-tools/dart-sass --no-audit --no-fund --save-exact sass@1.94.2
+fi
+advance
+update_stage=sass-actions
+/usr/bin/php /opt/devmcp/bin/migrate-sass-actions.php --execute MIGRATE_SASS_ACTIONS
 # Publish the standard test action after SQL import, without changing legacy
 # manual projects. This only configures a job action; no tests run on deploy.
 # Register the restricted local service action before other action migrations.
@@ -230,15 +240,6 @@ update_stage=project-service-action
 advance
 update_stage=project-test-action
 /usr/bin/php /opt/devmcp/bin/migrate-project-test-action.php --execute MIGRATE_PROJECT_TEST
-advance
-update_stage=sass-install
-mkdir -p /opt/devmcp-tools/dart-sass
-if [ ! -x /opt/devmcp-tools/dart-sass/node_modules/.bin/sass ] || [ "$(/opt/devmcp-tools/dart-sass/node_modules/.bin/sass --version)" != 1.94.2 ]; then
-    /usr/bin/npm install --prefix /opt/devmcp-tools/dart-sass --no-audit --no-fund --save-exact sass@1.94.2
-fi
-advance
-update_stage=sass-actions
-/usr/bin/php /opt/devmcp/bin/migrate-sass-actions.php --execute MIGRATE_SASS_ACTIONS
 # Preview-port reservations must exist before code that allocates a port is
 # reloaded. This fixed, idempotent migration never modifies existing rows.
 advance

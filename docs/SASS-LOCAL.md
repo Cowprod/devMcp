@@ -14,6 +14,8 @@ Each opted-in project contains a `sass.json` at its workspace root:
 
 The source and output directories must exist. Paths are relative and bounded to the workspace, and the compiled file is atomically replaced only on success. The previous CSS remains untouched after Sass compilation errors.
 
-These actions must be explicitly enabled for projects according to the existing devMCP project-action policy. On distributed agents, the same helper and pinned Dart Sass executable must be deployed locally before the action can succeed.
+New local projects provisioned by devMCP receive `sass.version`, `sass.prepare`, and `sass.build` by default. The update migration also grants these actions to already active local projects created through provisioning. Manually registered projects retain their existing grants.
+
+`sass.prepare` validates the manifest before installing the declared Bootstrap dependencies with npm scripts disabled. `sass.version` checks the compiler independently of the manifest.
 
 Current implementation: one-shot build and version reporting. Watch mode, automatic tool installation, theme registry and Cordova icon generation remain future work. This is intentionally a first increment.

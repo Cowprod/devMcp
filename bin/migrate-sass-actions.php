@@ -46,7 +46,7 @@ try {
         throw new RuntimeException('Registre SQL non prêt');
     }
     $actions = require dirname(__DIR__) . '/config/shared-actions.php';
-    foreach (['sass.version', 'sass.build', 'sass.prepare'] as $id) {
+    foreach (SqlProjectConfiguration::SASS_ACTIONS as $id) {
         if (!is_array($actions[$id] ?? null) || ($actions[$id]['argv'][1] ?? null) !== '/opt/devmcp/bin/devmcp-sass') {
             throw new RuntimeException('Invalid Sass action template');
         }
@@ -58,7 +58,7 @@ try {
     $db->beginTransaction();
     try {
         $sql->lockCowprodDefinitions();
-        foreach (['sass.version', 'sass.build', 'sass.prepare'] as $id) {
+        foreach (SqlProjectConfiguration::SASS_ACTIONS as $id) {
             $sql->upsertSharedDefinition($id, json_encode($actions[$id], JSON_THROW_ON_ERROR));
         }
 
@@ -79,7 +79,7 @@ try {
                 throw new RuntimeException('Définition locale invalide');
             }
             $changed = false;
-            foreach (['sass.version', 'sass.build', 'sass.prepare'] as $id) {
+            foreach (SqlProjectConfiguration::SASS_ACTIONS as $id) {
                 if (!in_array($id, $item['shared_actions'], true)) {
                     $item['shared_actions'][] = $id;
                     $changed = true;
@@ -96,7 +96,6 @@ try {
         }
         throw $error;
     }
-    $sql->assertDefaultActionsAvailable();
     printf("SASS_ACTIONS_MIGRATION_OK modified=%d\n", $modified);
 } catch (Throwable $error) {
     // Do not expose SQL credentials, directory locations or project output.

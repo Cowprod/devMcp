@@ -15,11 +15,14 @@ use RuntimeException;
  */
 final class SqlProjectConfiguration
 {
+    public const SASS_ACTIONS = ['sass.version', 'sass.prepare', 'sass.build'];
+
     public const DEFAULT_ACTIONS = [
         'git.status', 'git.head', 'workspace.list',
         'workspace.stat', 'workspace.read', 'workspace.find',
         'workspace.sync',
         'project.test', 'project.service', 'project.deploy', 'android.build',
+        ...self::SASS_ACTIONS,
     ];
 
     private const LOCAL = ['T_LOCALPROJECTCONFIG','LPC','LPC_CH_PROJECT','localProjectConfig'];
