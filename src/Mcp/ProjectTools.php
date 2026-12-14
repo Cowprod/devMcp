@@ -1159,21 +1159,21 @@ final class ProjectTools
         $port = filter_var($description['preview_port'] ?? null, FILTER_VALIDATE_INT);
         if ($port === false || $port < 1024 || $port > 65535
             || ($description['preview_port_state'] ?? null) !== 'reserved') {
-            throw new \\Mcp\\Exception\\ToolCallException('No reserved local preview port');
+            throw new \Mcp\Exception\ToolCallException('No reserved local preview port');
         }
         $dir = sys_get_temp_dir() . '/devmcp-web-' . bin2hex(random_bytes(16));
         if (!mkdir($dir, 0700)) {
-            throw new \\RuntimeException('Capture directory unavailable');
+            throw new \RuntimeException('Capture directory unavailable');
         }
         try {
-            $process = new \\Symfony\\Component\\Process\\Process(
+            $process = new \Symfony\Component\Process\Process(
                 ['/usr/bin/node', '/opt/devmcp/bin/web-capture.mjs', 'http://127.0.0.1:' . $port, $dir],
                 null, null, null, 110
             );
             $process->run();
             $report = is_file($dir . '/report.json') ? json_decode(file_get_contents($dir . '/report.json'), true, 32, JSON_THROW_ON_ERROR) : null;
             if (!is_array($report)) {
-                throw new \\Mcp\\Exception\\ToolCallException('Browser capture failed; no report produced');
+                throw new \Mcp\Exception\ToolCallException('Browser capture failed; no report produced');
             }
             $images = [];
             foreach (['desktop', 'tablet', 'mobile'] as $name) {
