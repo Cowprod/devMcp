@@ -219,6 +219,18 @@ if [ ! -x /opt/devmcp-tools/dart-sass/node_modules/.bin/sass ] || [ "$(/opt/devm
     /usr/bin/npm install --prefix /opt/devmcp-tools/dart-sass --no-audit --no-fund --save-exact sass@1.94.2
 fi
 advance
+update_stage=playwright-install
+pw=/opt/devmcp-tools/playwright
+mkdir -p "$pw"
+if [ ! -f "$pw/node_modules/playwright/package.json" ] || [ "$(/usr/bin/node -p "require('$pw/node_modules/playwright/package.json').version")" != 1.56.1 ]; then
+    /usr/bin/npm install --prefix "$pw" --ignore-scripts --no-audit --no-fund --save-exact playwright@1.56.1
+fi
+if [ ! -f "$pw/.chromium-1.56.1-ready" ]; then
+    PLAYWRIGHT_BROWSERS_PATH="$pw/browsers" /usr/bin/node "$pw/node_modules/playwright/cli.js" install --with-deps chromium
+    /usr/sbin/runuser -u devmcp -- /usr/bin/env PLAYWRIGHT_BROWSERS_PATH="$pw/browsers" /usr/bin/node -e "const {chromium}=require('$pw/node_modules/playwright'); (async()=>{const b=await chromium.launch();await b.close()})().catch(e=>{console.error(e);process.exit(1)})"
+    touch "$pw/.chromium-1.56.1-ready"
+fi
+advance
 update_stage=sass-actions
 /usr/bin/php /opt/devmcp/bin/migrate-sass-actions.php --execute MIGRATE_SASS_ACTIONS
 # Publish the standard test action after SQL import, without changing legacy
