@@ -252,6 +252,45 @@ final class ProjectTools
     public function projectCreate(string $project_id, string $description, string $confirmation, string $machine = 'local',
         string $project_type = 'generic', ?string $template_sha = null): array
     {
+        $reference = $this->referenceContext();
+        $result = $this->createProjectWithTemplate($project_id, $description, $confirmation, $machine, $project_type, $template_sha);
+        $result['reference_context'] = $reference;
+        return $result;
+    }
+
+    private function referenceContext(): array
+    {
+        try {
+            $root = $this->projects->get('referenciel')->root;
+            $git = static function (array $args) use ($root): string {
+                $process = new \Symfony\Component\Process\Process(['git', ...$args], $root);
+                $process->setTimeout(10);
+                $process->mustRun();
+                return $process->getOutput();
+            };
+            $sha = trim($git(['rev-parse', 'HEAD']));
+            if (!preg_match('/^[a-f0-9]{40}$/D', $sha)) {
+                throw new \RuntimeException('Invalid reference revision');
+            }
+            $documents = [];
+            foreach (['README.md', 'NOMMAGE_SQL_PHP.md', 'FRONTEND.md', 'DEVELOPPEMENT_AGENTS_CI.md'] as $path) {
+                $content = $git(['show', $sha . ':' . $path]);
+                if (trim($content) === '' || strlen($content) > 131072) {
+                    throw new \RuntimeException('Invalid reference document');
+                }
+                $documents[$path] = $content;
+            }
+            return ['status' => 'available', 'revision' => $sha, 'documents' => $documents,
+                'required_before_generation' => true];
+        } catch (\Exception $exception) {
+            return ['status' => 'unavailable', 'required_before_generation' => true,
+                'message' => 'Load the Cowprod reference before generating code.'];
+        }
+    }
+
+    private function createProjectWithTemplate(string $project_id, string $description, string $confirmation, string $machine,
+        string $project_type, ?string $template_sha): array
+    {
         if (!in_array($project_type, ['generic', 'php'], true) || ($project_type === 'generic' && $template_sha !== null)) {
             throw new InvalidArgumentException('Type de projet ou révision de socle invalide');
         }
@@ -688,7 +727,9 @@ final class ProjectTools
     {
         $description=$this->describeProject($project);
         if(isset($this->projects->all()[$project])&&($this->remoteTools?->projectQueue()->instances($project)??[])!==[]){$description['deployments']=$this->deploymentService()->list($project);$description['local_deployment_id']='local';$description['deployment_required']=true;}
-        return $this->mobileCatalogue===null?$description:$this->mobileCatalogue->enrich([$description])[0];
+        $description = $this->mobileCatalogue===null?$description:$this->mobileCatalogue->enrich([$description])[0];
+        $description['reference_context'] = $this->referenceContext();
+        return $description;
     }
 
     private function describeProject(string $project): array
