@@ -1,5 +1,8 @@
 // Local browser qualification. Requires Playwright and its Chromium runtime.
-import { chromium } from 'playwright';
+import { createRequire } from 'node:module';
+const require = createRequire('/opt/devmcp-tools/playwright/package.json');
+process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/devmcp-tools/playwright/browsers';
+const { chromium } = require('playwright');
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 const [target, output] = process.argv.slice(2);
