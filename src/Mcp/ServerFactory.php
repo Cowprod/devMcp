@@ -324,6 +324,7 @@ final class ServerFactory
             ->addTool([$tools, 'jobStatus'], 'job_status', description: 'Retourne l’état persistant d’un job.')
             ->addTool([$tools, 'jobOutput'], 'job_output', description: 'Lit stdout/stderr persistants d’un job par morceaux bornés.')
             ->addTool([$tools, 'jobCancel'], 'job_cancel', description: 'Demande l’annulation d’un job.')
+            ->addTool([$tools, 'webCapture'], 'web_capture', description: 'Capture les trois tailles du site local sur son port de preview réservé et retourne le rapport UX et les PNG base64 bornés.')
             ->addTool([$tools, 'artifactList'], 'artifact_list', description: 'Liste les artefacts déclarés d’un job.')
             ->addTool([$tools, 'artifactGet'], 'artifact_get', description: 'Lit un artefact déclaré par morceaux base64 bornés.')
             ->addTool([$tools, 'auditTail'], 'audit_tail', description: "Lit l'audit local ou l'historique SQL borné des jobs read-only distants (métadonnées uniquement).");
