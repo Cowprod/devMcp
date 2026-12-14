@@ -180,13 +180,15 @@ final class ServerFactory
                     'size'=>['type'=>'integer','minimum'=>0,'maximum'=>20971520],
                     'sha256'=>['type'=>'string'],'data'=>['type'=>'string','maxLength'=>65536]
                 ],'required'=>['project','path','offset','size','sha256','data'],'additionalProperties'=>false])
-            ->addTool([$tools, 'workspaceUpload'], 'workspace_upload', description: 'Prepare et transfere un fichier dans un workspace local. Pour finaliser un fichier temporaire, utiliser commit ici. Pour publier un fichier persistant, utiliser workspace_upload_commit.', inputSchema: [
+            ->addTool([$tools, 'workspaceUpload'], 'workspace_upload', description: 'Transfère un fichier vers un workspace local accessible en écriture. begin exige mode, size et sha256, ainsi que path en mode persistent. Pour chunk, fournir upload_id et data en Base64. Pour finaliser un fichier temporaire, utiliser commit ici. Pour publier un fichier persistant, utiliser workspace_upload_commit.', inputSchema: [
                 'type'=>'object', 'properties'=>[
                     'project'=>['type'=>'string'], 'operation'=>['type'=>'string','enum'=>['begin','chunk','status','commit','abort']],
-                    'upload_id'=>['type'=>['string','null']], 'path'=>['type'=>['string','null']],
+                    'upload_id'=>['type'=>['string','null'],'description'=>'Identifiant renvoyé par begin, requis pour toutes les autres opérations.'],
+                    'path'=>['type'=>['string','null'],'description'=>'Chemin relatif au workspace, requis pour begin en mode persistent.'],
                     'mode'=>['type'=>['string','null'],'enum'=>['temporary','persistent',null]],
-                    'size'=>['type'=>['integer','null'],'minimum'=>0,'maximum'=>20971520],
-                    'sha256'=>['type'=>['string','null']], 'data'=>['type'=>['string','null']],
+                    'size'=>['type'=>['integer','null'],'minimum'=>0,'maximum'=>20971520,'description'=>'Taille du fichier entier en octets, requise pour begin.'],
+                    'sha256'=>['type'=>['string','null'],'description'=>'SHA-256 du fichier entier, en 64 caractères hexadécimaux minuscules, requis pour begin.'],
+                    'data'=>['type'=>['string','null']],
                     'overwrite'=>['type'=>'boolean']
                 ], 'required'=>['project','operation'], 'additionalProperties'=>false
             ])

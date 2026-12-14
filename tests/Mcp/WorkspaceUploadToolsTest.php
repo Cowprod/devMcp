@@ -64,9 +64,7 @@ final class WorkspaceUploadToolsTest extends TestCase
 
     public function testMcpPersistentPublicationRequiresDedicatedToolAndPreservesExistingFile(): void
     {
-        $audit = new AuditLogger($this->root . '/audit.jsonl');
-        $jobs = new JobManager($this->registry, new FileJobStore($this->root . '/jobs'), new ArtifactService(), $audit);
-        $tools = new ProjectTools($this->registry, new ActionRunner($audit), $jobs, $audit);
+        $tools = $this->projectTools();
         $bytes = "\x00\xffasset";
         $sha = hash('sha256', $bytes);
         $begin = $tools->workspaceUpload('test', 'begin', path: 'assets/upload.bin', mode: 'persistent', size: strlen($bytes), sha256: $sha);
@@ -89,6 +87,50 @@ final class WorkspaceUploadToolsTest extends TestCase
         self::assertFalse($publication['result']['isError'] ?? false);
         self::assertSame($sha, hash_file('sha256', $path));
         self::assertSame($bytes, file_get_contents($path));
+    }
+
+    public function testMcpBeginWithoutChecksumReturnsToolError(): void
+    {
+        $this->assertMcpBeginError(['mode' => 'temporary', 'size' => 3], 'UPLOAD_INVALID_SHA256');
+        self::assertDirectoryDoesNotExist($this->root . '/.devmcp-uploads');
+    }
+
+    public function testMcpBeginOnReadOnlyStagingReturnsToolErrorInBothModes(): void
+    {
+        $staging = $this->root . '/.devmcp-uploads';
+        mkdir($staging, 0500);
+        try {
+            if (is_writable($staging)) {
+                self::markTestSkipped('The test process can write to a read-only staging directory.');
+            }
+            foreach (['temporary', 'persistent'] as $mode) {
+                $this->assertMcpBeginError([
+                    'mode' => $mode, 'path' => 'assets/probe.php', 'size' => 3, 'sha256' => hash('sha256', 'abc'),
+                ], 'WORKSPACE_READ_ONLY');
+            }
+            self::assertSame([], glob($staging . '/*'));
+            self::assertFileDoesNotExist($this->root . '/assets/probe.php');
+        } finally {
+            chmod($staging, 0700);
+        }
+    }
+
+    private function assertMcpBeginError(array $arguments, string $code): void
+    {
+        $response = McpWireClient::callHttp($this->projectTools(), 'workspace_upload', [
+            'project' => 'test', 'operation' => 'begin',
+        ] + $arguments);
+        self::assertArrayNotHasKey('error', $response);
+        self::assertTrue($response['result']['isError']);
+        $error = json_decode($response['result']['content'][0]['text'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame($code, $error['code']);
+    }
+
+    private function projectTools(): ProjectTools
+    {
+        $audit = new AuditLogger($this->root . '/audit.jsonl');
+        $jobs = new JobManager($this->registry, new FileJobStore($this->root . '/jobs'), new ArtifactService(), $audit);
+        return new ProjectTools($this->registry, new ActionRunner($audit), $jobs, $audit);
     }
 
     public function testRejectsTraversal(): void

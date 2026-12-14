@@ -43,6 +43,43 @@ L'updater synchronise les diagnostics Android dans le registre SQL avant le red�
 Les projets absents et actions non autorisées renvoient désormais des erreurs d'outil explicites,
 `PROJECT_UNAVAILABLE` / `ACTION_UNAVAILABLE`, et une trace `action_rejected` sans arguments sensibles.
 
+## Déposer un fichier dans un workspace local
+
+Le compte MCP doit pouvoir écrire dans le staging `.devmcp-uploads` du
+workspace. Sur TouchDeck, l’unité `devmcp-tunnel.service` protège
+`/opt/devmcp-admin` en lecture seule. Pour modifier devMCP, publier le correctif
+sur la branche Git approuvée, puis utiliser `devmcp.update` et confirmer la
+révision chargée avec `devmcp.update.status`.
+
+Exemple pour publier les 19 octets de `<?php\nreturn true;\n` dans le dossier
+existant `assets` du projet local `depot-assets`. Utiliser un chemin libre
+avec `overwrite: false`.
+
+1. Appeler `workspace_upload` pour ouvrir le transfert.
+
+   ```json
+   {"project":"depot-assets","operation":"begin","mode":"persistent","path":"assets/codex-upload-example.php","size":19,"sha256":"96f8a5048a035ac46336125bfb1c62723d55ed9e24217706c90c48e3f5eab6b8","overwrite":false}
+   ```
+
+2. Appeler `workspace_upload` avec l’identifiant renvoyé et les octets en Base64.
+
+   ```json
+   {"project":"depot-assets","operation":"chunk","upload_id":"<upload_id>","data":"PD9waHAKcmV0dXJuIHRydWU7Cg=="}
+   ```
+
+3. Appeler `workspace_upload_commit` et vérifier `committed` et `sha256`.
+
+   ```json
+   {"project":"depot-assets","upload_id":"<upload_id>"}
+   ```
+
+En mode `temporary`, omettre `path` et finaliser avec `workspace_upload`
+et `operation: "commit"`. Le fichier final reste dans `.devmcp-uploads`.
+Un staging inaccessible en écriture renvoie `WORKSPACE_READ_ONLY`. Un
+SHA-256 absent ou mal formé au démarrage renvoie `UPLOAD_INVALID_SHA256`,
+y compris en mode temporaire. Ces refus sont des résultats d’outil MCP
+(`isError: true`) qui contiennent le code et son explication.
+
 ## Vérification et redémarrage
 
 Avant toute action, vérifier l'unité réelle et son type avec `systemctl cat devmcp-tunnel.service` et `systemctl status devmcp-tunnel.service`. Pour recharger le tunnel après modification de la configuration, l'opérateur peut utiliser `sudo systemctl restart devmcp-tunnel.service`, **avec interruption temporaire de la connexion ChatGPT**. Ce redémarrage n'est pas une preuve que la configuration est prise en compte : le vérifier par un appel MCP effectif et les journaux de l'unité. Ne pas redémarrer le worker ou PM2 sans motif.
