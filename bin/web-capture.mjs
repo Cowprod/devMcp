@@ -17,18 +17,19 @@ try {
   for (const [name,width,height] of [['desktop',1440,900],['tablet',768,1024],['mobile',390,844]]) {
     const context = await browser.newContext({viewport:{width,height},deviceScaleFactor:1});
     try {
+      await context.route('**/*', route => { const u = new URL(route.request().url()); return u.origin === url.origin ? route.continue() : route.abort(); });
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       const response = await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:30000});
-      await page.evaluate(async () => { await document.fonts.ready; });
+      await page.evaluate(async () => { await Promise.race([document.fonts.ready, new Promise(r=>setTimeout(r,3000))]); });
       const metrics = await page.evaluate(() => ({
         title:document.title,
         viewport:document.documentElement.clientWidth,
         contentWidth:document.documentElement.scrollWidth,
         horizontalOverflow:document.documentElement.scrollWidth > document.documentElement.clientWidth
       }));
-      await page.screenshot({path:resolve(dir,name+'.png'),fullPage:true,animations:'disabled',timeout:30000});
+      await page.screenshot({path:resolve(dir,name+'.png'),fullPage:false,animations:'disabled',timeout:30000});
       report.push({name,width,height,status:response?.status(),...metrics,errors,screenshot:name+'.png'});
     } finally { await context.close(); }
   }
