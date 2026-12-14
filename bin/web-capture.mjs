@@ -17,7 +17,6 @@ try {
   for (const [name,width,height] of [['desktop',1440,900],['tablet',768,1024],['mobile',390,844]]) {
     const context = await browser.newContext({viewport:{width,height},deviceScaleFactor:1});
     try {
-      await context.route('**/*', route => { const u = new URL(route.request().url()); return u.origin === url.origin ? route.continue() : route.abort(); });
       const page = await context.newPage();
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
