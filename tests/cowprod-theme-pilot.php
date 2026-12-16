@@ -98,6 +98,29 @@ try
     verifier($oMigration->retour() === ['themes'=>2,'assignments'=>2], 'retour des écritures acceptées');
     verifier($oAncien->all() === $oCatalogue->all(), 'contrats publics après retour');
     verifier((int)$oDb->query("SELECT COUNT(*) FROM T_PROJECTTHEME WHERE PTH_N_MID IS NOT NULL")->fetchColumn() === 3, 'historique préservé après retour');
+    $aCharte = ['aurore', 'Aurore', 'theme-aurore', 'https://github.com/Cowprod/theme-aurore', 'https://example.org/'];
+    $oCatalogue->register(...$aCharte);
+    $oWeb->update('aurore', 'Aurore 2', null, null);
+    $oWeb->update('aurore', 'Aurore 2', null, null);
+    verifier($oCatalogue->info('aurore')['name'] === 'Aurore 2', 'modification partielle');
+    $oCatalogue->select('essai', 'aurore');
+    foreach ([
+        fn() => $oCatalogue->register(...$aCharte),
+        fn() => $oCatalogue->delete('quartz'),
+        fn() => $oCatalogue->delete('aurore'),
+        fn() => $oCatalogue->update('aurore', null, null, 'javascript:alert(1)'),
+    ] as $fRefus) {
+        try {
+            $fRefus();
+            throw new RuntimeException('Refus du catalogue attendu');
+        } catch (InvalidArgumentException) {}
+    }
+    $oCatalogue->select('essai', '');
+    $oWeb->delete('aurore');
+    verifier(count($oCatalogue->all()) === 2, 'retrait du catalogue actif');
+    verifier((int)$oDb->query("SELECT COUNT(*) FROM T_THEME WHERE THE_CH_SLUG='aurore' AND THE_DT_SUPPRESSION IS NOT NULL AND THE_CH_SUPPRESSION='web-admin: alice'")->fetchColumn() === 2, 'historique et suppression signés');
+    $oCatalogue->register(...$aCharte);
+    verifier($oCatalogue->info('aurore')['projects'] === [], 'réinscription sans ancienne affectation');
     echo 'Pilote thèmes OK sur '.$oDb->getAttribute(PDO::ATTR_SERVER_VERSION).PHP_EOL;
 }
 finally

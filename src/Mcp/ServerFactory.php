@@ -18,6 +18,12 @@ final class ServerFactory
         ?LabMonitorTools $labMonitorTools = null,
     ): Server {
         $hostTools ??= new HostTools();
+        $themeFields = [
+            'theme'=>['type'=>'string', 'description'=>'Identifiant stable correspondant au champ id de theme.json.'],
+            'name'=>['type'=>'string', 'maxLength'=>120],
+            'repository'=>['type'=>'string', 'description'=>'URL HTTPS du dépôt GitHub de la charte.'],
+            'preview'=>['type'=>'string', 'description'=>'URL HTTP ou HTTPS de prévisualisation.'],
+        ];
         $actionInputSchema = [
             'type' => 'object',
             'properties' => [
@@ -243,6 +249,22 @@ final class ServerFactory
             ->addTool([$tools,'componentList'],'component_list',description:'List locally managed frontend components.',annotations:new ToolAnnotations(readOnlyHint:true))
             ->addTool([$tools,'componentInstall'],'component_install',description:'Copy a versioned frontend component from its local trusted workspace; no network transfer.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:true),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string'],'component'=>['type'=>'string'],'sha'=>['type'=>'string']],'required'=>['project','component','sha'],'additionalProperties'=>false])
             ->addTool([$tools,'themeInstall'],'theme_install',description:'Install, update or switch theme from its local built workspace at the exact SHA. Optional theme selects a replacement atomically. Local public directory only.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:true),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string'],'sha'=>['type'=>'string'],'theme'=>['type'=>'string']],'required'=>['project','sha'],'additionalProperties'=>false])
+            ->addTool([$tools, 'themeRegister'], 'theme_register',
+                description: 'Enregistre une charte à partir d’un projet source local existant. Préparer theme.json et public avant installation.',
+                annotations: new ToolAnnotations(readOnlyHint:false, destructiveHint:false, openWorldHint:false),
+                inputSchema: [
+                    'type'=>'object', 'additionalProperties'=>false,
+                    'properties'=>$themeFields + ['project'=>['type'=>'string', 'description'=>'Projet source local de la charte.']],
+                    'required'=>['theme','name','project','repository','preview'],
+                ])
+            ->addTool([$tools, 'themeUpdate'], 'theme_update',
+                description: 'Modifie et historise les métadonnées fournies pour une charte. Fournir name, repository ou preview.',
+                annotations: new ToolAnnotations(readOnlyHint:false, destructiveHint:true, openWorldHint:false),
+                inputSchema: ['type'=>'object', 'properties'=>$themeFields, 'required'=>['theme'], 'additionalProperties'=>false])
+            ->addTool([$tools, 'themeDelete'], 'theme_delete',
+                description: 'Supprime logiquement une charte sans projet associé. La charte par défaut est protégée.',
+                annotations: new ToolAnnotations(readOnlyHint:false, destructiveHint:true, openWorldHint:false),
+                inputSchema: ['type'=>'object', 'properties'=>['theme'=>$themeFields['theme']], 'required'=>['theme'], 'additionalProperties'=>false])
             ->addTool([$tools,'themeList'],'theme_list',description:'Catalogue SQL des chartes, dépôts et projets associés.',annotations:new ToolAnnotations(readOnlyHint:true))
             ->addTool([$tools,'themeInfo'],'theme_info',description:'Informations d’une charte et SHA installés par projet.',annotations:new ToolAnnotations(readOnlyHint:true),inputSchema:['type'=>'object','properties'=>['theme'=>['type'=>'string']],'required'=>['theme'],'additionalProperties'=>false])
             ->addTool([$tools,'themeSelection'],'theme_selection',description:'Association et SHA installé sur un projet accessible.',annotations:new ToolAnnotations(readOnlyHint:true),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string']],'required'=>['project'],'additionalProperties'=>false])

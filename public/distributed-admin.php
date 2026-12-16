@@ -263,6 +263,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             return $configuration;
         };
         switch ($_POST['operation'] ?? '') {
+            case 'theme.register':
+            case 'theme.update':
+            case 'theme.delete':
+                $catalogue = \Cowprod\DevMcp\Project\ThemeCatalogue::forRuntime($writer, $config, $projectActor);
+                if (!$catalogue instanceof \Cowprod\DevMcp\Project\CowprodThemeCatalogue)
+                    throw new InvalidArgumentException('Le catalogue Cowprod est requis.');
+                $slug = trim((string)($_POST['theme'] ?? ''));
+                if ($_POST['operation'] === 'theme.delete') {
+                    if (($_POST['confirm_delete'] ?? '') !== '1')
+                        throw new InvalidArgumentException('Confirmez la suppression de la charte.');
+                    $catalogue->delete($slug);
+                    break;
+                }
+                $name = trim((string)($_POST['name'] ?? ''));
+                $repository = trim((string)($_POST['repository'] ?? ''));
+                $preview = trim((string)($_POST['preview'] ?? ''));
+                if ($_POST['operation'] === 'theme.register') {
+                    $source = (string)($_POST['project'] ?? '');
+                    if (!$localFresh || !in_array($source, array_column($localSnapshot['projects'], 'id'), true))
+                        throw new InvalidArgumentException('Projet source absent de l’inventaire local récent.');
+                    $catalogue->register($slug, $name, $source, $repository, $preview);
+                } else {
+                    $catalogue->update($slug, $name, $repository, $preview);
+                }
+                break;
             case 'project.theme.select':
                 $projectId=(string)($_POST['project_id']??'');
                 $known=in_array($projectId,array_column((new RegistryRepository($writer))->projects(),'id'),true)
@@ -366,6 +391,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         }
         if ($invitation === null) {
             $section = match ((string) ($_POST['operation'] ?? '')) {
+                'theme.register','theme.update','theme.delete' => 'themes',
                 'machine.update' => 'machines', 'project.update' => 'projects',
                 'project.runtime.select','project.runtime.remove','project.theme.select','project.remove' => 'projects',
                 'project.local_metadata.create' => 'projects',
@@ -884,6 +910,41 @@ Les projets locaux sont consultables ici en lecture seule ; leur configuration e
 </section>
 <section class="admin-panel" id="panel-themes" data-panel="themes">
 <h2 class="h5">Chartes graphiques</h2><?php if (!$themeAvailable): ?><div class="alert alert-warning">Registre SQL indisponible : catalogue initial en lecture seule.</div><?php endif; ?>
+<?php
+$canEditThemes = $themeAvailable && isset($config['cowprod_themes'], $config['writer_username'], $config['writer_password']);
+$themeForm = static function (?array $item) use ($localSnapshot): void {
+    $creating = $item === null;
+?>
+<details class="my-3">
+<summary class="fw-semibold"><?= $creating ? 'Ajouter une charte' : 'Modifier les métadonnées' ?></summary>
+<form method="post" action="/#themes" class="mt-3">
+<input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
+<input type="hidden" name="operation" value="<?= $creating ? 'theme.register' : 'theme.update' ?>">
+<?php if ($creating): ?>
+<label class="input-group mb-2"><span class="input-group-text w-25">Identifiant</span>
+<input class="form-control" name="theme" required maxlength="64" pattern="[a-z0-9][a-z0-9_\-]{0,63}" placeholder="id de theme.json"></label>
+<label class="input-group mb-2"><span class="input-group-text w-25">Projet source</span>
+<select class="form-select" name="project" required><option value="">Choisir un projet local</option>
+<?php foreach ($localSnapshot['projects'] as $source): ?>
+<option value="<?= e($source['id']) ?>"><?= e($source['id']) ?></option>
+<?php endforeach; ?>
+</select></label>
+<?php else: ?>
+<input type="hidden" name="theme" value="<?= e($item['id']) ?>">
+<?php endif; ?>
+<?php foreach (['name'=>'Nom', 'repository'=>'Dépôt GitHub', 'preview'=>'Aperçu'] as $field=>$label): ?>
+<label class="input-group mb-2"><span class="input-group-text w-25"><?= e($label) ?></span>
+<input class="form-control" required name="<?= e($field) ?>" type="<?= $field === 'name' ? 'text' : 'url' ?>"
+ maxlength="<?= $field === 'name' ? 120 : 255 ?>" value="<?= e($item[$field] ?? '') ?>"></label>
+<?php endforeach; ?>
+<button class="btn btn-success" type="submit"><?= $creating ? 'Ajouter' : 'Enregistrer' ?></button>
+</form>
+</details>
+<?php };
+if ($canEditThemes && $localFresh): $themeForm(null);
+elseif ($canEditThemes): ?>
+<p>Actualisez l’inventaire local pour ajouter une charte.</p>
+<?php endif; ?>
 <div class="row g-3">
 <?php foreach ($themeCatalogue as $theme): ?>
 <div class="col-12 col-md-6"><div class="card h-100"><div class="card-body">
@@ -891,6 +952,16 @@ Les projets locaux sont consultables ici en lecture seule ; leur configuration e
 <p><?= e($theme['project']) ?></p><p>Projets associés : <?= e(implode(', ',array_keys(array_filter($themeAssignments,static fn($id)=>$id===$theme['id']))) ?: 'Aucun') ?></p>
 <a class="btn btn-primary" href="<?= e($theme['preview']) ?>" target="_blank" rel="noopener noreferrer">Prévisualiser</a>
 <a class="btn btn-secondary" href="<?= e($theme['repository']) ?>" target="_blank" rel="noopener noreferrer">Dépôt GitHub</a>
+<?php if ($canEditThemes) $themeForm($theme); ?>
+<?php if ($canEditThemes && !$theme['default'] && !$theme['projects']): ?>
+<details><summary class="text-danger">Retirer du catalogue</summary>
+<form method="post" action="/#themes" class="mt-2">
+<input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
+<input type="hidden" name="operation" value="theme.delete">
+<input type="hidden" name="theme" value="<?= e($theme['id']) ?>">
+<button class="btn btn-danger" name="confirm_delete" value="1">Confirmer le retrait de <?= e($theme['name']) ?></button>
+</form></details>
+<?php endif; ?>
 </div></div></div>
 <?php endforeach; ?>
 </div></section>

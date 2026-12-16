@@ -38,6 +38,82 @@ final class CowprodThemeCatalogue
         throw new InvalidArgumentException('Charte inconnue');
     }
 
+    public function register(string $theme, string $name, string $project, string $repository, string $preview): array
+    {
+        self::validateProject($project);
+        self::validateMetadata($name, $repository, $preview);
+        if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/D', $theme))
+            throw new InvalidArgumentException('Identifiant de charte invalide');
+
+        return $this->transaction(null, function () use ($theme, $name, $project, $repository, $preview): array {
+            $oConn = $this->oConn;
+            if (getField('COUNT(*)', 'T_THEME', 'WHERE THE_CH_ACTIVE='.prepString2Update($theme), $oConn))
+                throw new InvalidArgumentException('Cette charte existe déjà');
+
+            // The deployed schema requires all metadata at INSERT, without defaults.
+            $oConn->exec('INSERT INTO T_THEME SET THE_CH_SLUG='.prepString2Update($theme)
+                .', THE_CH_PROJECT='.prepString2Update($project).', THE_BL_DEFAULT=0, '
+                .self::metadataSql($name, $repository, $preview)
+                .', THE_DT_CREATION=NOW(6), THE_CH_CREATION='.prepString2Update(sSignature()));
+            return $this->info($theme);
+        });
+    }
+
+    public function update(string $theme, ?string $name, ?string $repository, ?string $preview): array
+    {
+        if ($name === null && $repository === null && $preview === null)
+            throw new InvalidArgumentException('Indiquer au moins une métadonnée à modifier');
+        return $this->transaction(null, function () use ($theme, $name, $repository, $preview): array {
+            $sId = $this->idTheme($theme);
+            $aTheme = $this->info($theme);
+            $name ??= $aTheme['name'];
+            $repository ??= $aTheme['repository'];
+            $preview ??= $aTheme['preview'];
+            self::validateMetadata($name, $repository, $preview);
+            if ([$name, $repository, $preview] === [$aTheme['name'], $aTheme['repository'], $aTheme['preview']])
+                return $aTheme;
+
+            $oConn = $this->oConn;
+            historiseTable('T_THEME', 'THE', $sId, $oConn);
+            $oConn->exec('UPDATE T_THEME SET '.self::metadataSql($name, $repository, $preview)
+                .' WHERE THE_N_ID='.prepNum2Update($sId));
+            return $this->info($theme);
+        });
+    }
+
+    public function delete(string $theme): array
+    {
+        return $this->transaction(null, function () use ($theme): array {
+            $sId = $this->idTheme($theme);
+            $aTheme = $this->info($theme);
+            if ($aTheme['is_default'])
+                throw new InvalidArgumentException('La charte par défaut est protégée');
+            if ($aTheme['projects'] !== [])
+                throw new InvalidArgumentException('Charte affectée à un projet');
+            $this->oConn->exec('UPDATE T_THEME SET THE_DT_SUPPRESSION=NOW(6), THE_CH_SUPPRESSION='
+                .prepString2Update(sSignature()).' WHERE THE_N_ID='.prepNum2Update($sId));
+            return ['theme'=>$theme, 'deleted'=>true];
+        });
+    }
+
+    private static function validateMetadata(string $name, string $repository, string $preview): void
+    {
+        if (trim($name) === '' || mb_strlen($name) > 120 || preg_match('/[\x00-\x1f]/', $name))
+            throw new InvalidArgumentException('Nom de charte invalide');
+        if (strlen($repository) > 255 || !preg_match('~^https://github\.com/[a-z0-9_-]+/[a-z0-9_-][a-z0-9_.-]*/?$~iD', $repository))
+            throw new InvalidArgumentException('URL du dépôt GitHub invalide');
+        if (strlen($preview) > 255 || !filter_var($preview, FILTER_VALIDATE_URL)
+            || !in_array(parse_url($preview, PHP_URL_SCHEME), ['http','https'], true)
+            || parse_url($preview, PHP_URL_USER) !== null)
+            throw new InvalidArgumentException('URL de prévisualisation HTTP ou HTTPS invalide');
+    }
+
+    private static function metadataSql(string $name, string $repository, string $preview): string
+    {
+        return 'THE_CH_NAME='.prepString2Update($name).', THE_CH_REPOSITORY='.prepString2Update($repository)
+            .', THE_CH_PREVIEW='.prepString2Update($preview);
+    }
+
     public function assignment(string $project): array
     {
         self::validateProject($project);
@@ -107,13 +183,13 @@ final class CowprodThemeCatalogue
             .$sTrace.' WHERE PTH_N_ID='.prepNum2Update($nId));
     }
 
-    private function transaction(string $sProjet, callable $fOperation, ?callable $fRetour = null): array
+    private function transaction(?string $sProjet, callable $fOperation, ?callable $fRetour = null): array
     {
         if ($this->oConn->inTransaction())
             throw new RuntimeException('Transaction de thème imbriquée');
 
         // Serialize absent-row creation too, across all theme writers.
-        $sVerrou = hash('sha256', $this->oConn->query('SELECT DATABASE()')->fetchColumn().':theme:'.$sProjet);
+        $sVerrou = hash('sha256', $this->oConn->query('SELECT DATABASE()')->fetchColumn().':theme:'.($sProjet ?? '@catalogue'));
         $oConn = $this->oConn;
         if ((int)getField('GET_LOCK('.prepString2Update($sVerrou).', 5)', '', '', $oConn) !== 1)
             throw new RuntimeException('Affectation de thème occupée');
@@ -124,7 +200,7 @@ final class CowprodThemeCatalogue
             // Use the shared signature helper with the actor authenticated at the entry point.
             $_SESSION = ['logged'=>'1', 'sUser'=>$this->sActeur] + $aSession;
             $oConn->beginTransaction();
-            $aResultat = $fOperation($this->ligne($sProjet, true));
+            $aResultat = $sProjet === null ? $fOperation() : $fOperation($this->ligne($sProjet, true));
             $oConn->commit();
             return $aResultat;
         } catch (Throwable $oErreur) {
@@ -166,7 +242,7 @@ final class CowprodThemeCatalogue
     private function idTheme(string $sTheme): string
     {
         $oConn = $this->oConn;
-        $sId = (string)getField('THE_N_ID', 'T_THEME', 'WHERE THE_CH_ACTIVE='.prepString2Update($sTheme), $oConn);
+        $sId = (string)getField('THE_N_ID', 'T_THEME', 'WHERE THE_CH_ACTIVE='.prepString2Update($sTheme).' FOR UPDATE', $oConn);
         if ($sId === '')
             throw new InvalidArgumentException('Charte inconnue');
         return $sId;

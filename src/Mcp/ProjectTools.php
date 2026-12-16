@@ -845,6 +845,37 @@ final class ProjectTools
             return $result;
         }catch(\Throwable $e){throw new \Mcp\Exception\ToolCallException($e->getMessage());}
     }
+    public function themeRegister(string $theme, string $name, string $project, string $repository, string $preview): array
+    {
+        return $this->editTheme(function ($catalogue) use ($theme, $name, $project, $repository, $preview) {
+            if (!isset($this->projects->all()[$project]))
+                throw new InvalidArgumentException('Projet source local inconnu');
+            return $catalogue->register($theme, $name, $project, $repository, $preview);
+        });
+    }
+
+    public function themeUpdate(string $theme, ?string $name = null, ?string $repository = null, ?string $preview = null): array
+    {
+        return $this->editTheme(fn($catalogue) => $catalogue->update($theme, $name, $repository, $preview));
+    }
+
+    public function themeDelete(string $theme): array
+    {
+        return $this->editTheme(fn($catalogue) => $catalogue->delete($theme));
+    }
+
+    private function editTheme(callable $operation): array
+    {
+        try {
+            $catalogue = $this->themeCatalogue();
+            if (!$catalogue instanceof \Cowprod\DevMcp\Project\CowprodThemeCatalogue)
+                throw new InvalidArgumentException('Le catalogue Cowprod est requis pour gérer les chartes');
+            return $operation($catalogue);
+        } catch (InvalidArgumentException $error) {
+            throw new \Mcp\Exception\ToolCallException($error->getMessage());
+        }
+    }
+
     public function themeList(): array {return ['themes'=>$this->themeCatalogue()->all()];}
     public function themeInfo(string $theme): array
     {
