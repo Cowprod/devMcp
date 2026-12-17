@@ -37,7 +37,28 @@ try{
  $run(['/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister','-f',$app]);
  if($argv[2]==='--prepare'){echo "PASS: named devMcp app prepared for Local Network permission\n";exit(0);}
  $config=require $base.'/config.php';
- $poll=fopen($config['state_dir'].'/poll.lock','c+b');if(!is_resource($poll)||!flock($poll,LOCK_EX))throw new RuntimeException('Agent poll lock unavailable');
+
+ // Control remains independently scheduled even if a build holds poll.lock.
+ $account=posix_getpwuid(posix_geteuid());$settings=require $base.'/active/agent-settings.php';
+ $controlPlist=$account['dir'].'/Library/LaunchAgents/net.cowprod.devmcp.control.plist';
+ $controlDefinition=['Label'=>'net.cowprod.devmcp.control','AssociatedBundleIdentifiers'=>['net.cowprod.devmcp'],
+  'ProgramArguments'=>[$app.'/Contents/MacOS/devmcp-launcher',$settings['php'],$base.'/active/bin/agent-control-macos.php',$base.'/config.php'],
+  'RunAtLoad'=>true,'StartInterval'=>30,'ProcessType'=>'Background',
+  'StandardOutPath'=>$base.'/state/control.log','StandardErrorPath'=>$base.'/state/control-error.log'];
+ if(is_link($controlPlist))throw new RuntimeException('Linked control LaunchAgent rejected');
+ $controlExpected=json_encode($controlDefinition,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+ $controlExisting=is_file($controlPlist)?json_decode($run(['/usr/bin/plutil','-convert','json','-o','-',$controlPlist]),true,32,JSON_THROW_ON_ERROR):null;
+ $controlTarget='gui/'.posix_geteuid().'/net.cowprod.devmcp.control';
+ if($controlExisting!=$controlDefinition){
+  if(str_contains($run(['/bin/launchctl','print',$controlTarget],[0,113]),' = {'))$run(['/bin/launchctl','bootout',$controlTarget]);
+  $temporary=$controlPlist.'.tmp';file_put_contents($temporary,$controlExpected);chmod($temporary,0600);
+  $run(['/usr/bin/plutil','-convert','xml1',$temporary]);rename($temporary,$controlPlist);
+ }
+ if(!str_contains($run(['/bin/launchctl','print',$controlTarget],[0,113]),' = {'))
+  $run(['/bin/launchctl','bootstrap','gui/'.posix_geteuid(),$controlPlist]);
+
+ $poll=fopen($config['state_dir'].'/poll.lock','c+b');if(!is_resource($poll))throw new RuntimeException('Agent poll lock unavailable');
+ if(!flock($poll,LOCK_EX|LOCK_NB)){echo "PASS: independent control agent configured; project runner still busy\n";exit(0);}
  $settings=require $base.'/active/agent-settings.php';$settings['launcher']=$app.'/Contents/MacOS/devmcp-launcher';
  file_put_contents($base.'/active/agent-settings.php',"<?php return ".var_export($settings,true).";\n",LOCK_EX);
  $account=posix_getpwuid(posix_geteuid());$plist=$account['dir'].'/Library/LaunchAgents/net.cowprod.devmcp.agent.plist';

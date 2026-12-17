@@ -20,7 +20,8 @@ try {
     $iosHeartbeat = is_array($payload) && in_array($payload['queue'] ?? null,['ios-heartbeat','mobile-heartbeat'],true);
     $iosUpload = is_array($payload) && in_array($payload['queue'] ?? null,['ios-artifact','mobile-artifact'],true);
     $projectQueue = is_array($payload) && ($payload['queue'] ?? null) === 'projects';
-    if (!is_array($payload) || array_keys($payload) !== ($iosUpload ? ['protocol_version','queue','job_id','artifact','offset','data'] : (($projectQueue||$iosHeartbeat||$buildStart)
+    $stopAck = is_array($payload) && ($payload['queue'] ?? null) === 'project-stop-ack';
+    if (!is_array($payload) || array_keys($payload) !== ($iosUpload ? ['protocol_version','queue','job_id','artifact','offset','data'] : (($projectQueue||$iosHeartbeat||$buildStart||$stopAck)
         ? ['protocol_version','queue','job_id','result'] : ['protocol_version','job_id','result']))
         || $payload['protocol_version'] !== 1
         || !is_string($payload['job_id']) || !preg_match('/^[a-f0-9]{32}$/D', $payload['job_id'])
@@ -45,6 +46,11 @@ try {
     $db = DatabaseConnection::connect((string) ($config['dsn'] ?? ''),
         (string) ($config['writer_username'] ?? ''), (string) ($config['writer_password'] ?? ''));
     (new AgentAuthenticator($db))->authenticate($machineId, $matches[1], true);
+    if($stopAck){
+        (new AgentAuthenticator($db))->authenticate($machineId,$matches[1]);
+        (new \Cowprod\DevMcp\Project\RemoteProjectQueue($db,catalogueConfig:$config))->confirmStop($machineId,$payload['job_id'],$payload['result']);
+        echo '{"protocol_version":1,"ok":true}';exit;
+    }
     if($buildStart){
         (new AgentAuthenticator($db))->authenticate($machineId,$matches[1]);
         if($payload['result']!==['starting'=>true])throw new RuntimeException('Invalid build start');
@@ -80,7 +86,7 @@ try {
                 'log_bytes'=>$progress['log_bytes']??null,
                 'log_tail'=>$progress['log_tail']??($previousProgress['log_tail']??'')];
             $update=$db->prepare("UPDATE dm_remote_project_job SET claimed_at=UTC_TIMESTAMP(6),expires_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE),result_json=? WHERE id=? AND machine_id=? AND state='claimed'");
-            $update->execute([json_encode(['progress'=>$snapshot],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),$payload['job_id'],$machineId]);
+            $update->execute([json_encode(['progress'=>$snapshot]+$old,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),$payload['job_id'],$machineId]);
             if($update->rowCount()!==1)throw new RuntimeException('Mobile build heartbeat was not saved');
             $db->commit();
         }catch(Throwable $error){if($db->inTransaction())$db->rollBack();throw $error;}

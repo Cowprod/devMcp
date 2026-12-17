@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS dm_remote_project_job (
  deployment_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
  operation VARCHAR(24) NOT NULL,
  request_json MEDIUMTEXT NOT NULL,
- state ENUM('preparing','queued','claimed','succeeded','failed','expired') NOT NULL DEFAULT 'queued',
+ state ENUM('preparing','queued','claimed','succeeded','failed','expired','cancelled') NOT NULL DEFAULT 'queued',
  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
  claimed_at DATETIME(6) NULL,
  finished_at DATETIME(6) NULL,

@@ -20,6 +20,12 @@ if (!$capabilitiesActive)
 foreach (explode(';', $sql) as $statement) {
     if (trim($statement) !== '') $migration->exec($statement);
 }
+// Existing installations already have the table: extend the ENUM exactly once.
+$state=$migration->query("SHOW COLUMNS FROM dm_remote_project_job LIKE 'state'")->fetch(PDO::FETCH_ASSOC);
+if(!is_array($state)||!is_string($state['Type']??null))
+    throw new RuntimeException('Remote project job state schema unavailable');
+if(!str_contains($state['Type'],"'cancelled'"))
+    $migration->exec("ALTER TABLE dm_remote_project_job MODIFY COLUMN state ENUM('preparing','queued','claimed','succeeded','failed','expired','cancelled') NOT NULL DEFAULT 'queued'");
 // Both FPM and the MCP runtime use these tables. Grant existing accounts only.
 preg_match('/(?:^|;)dbname=([^;]+)/', $admin['dsn'], $match);
 $database = $match[1] ?? '';

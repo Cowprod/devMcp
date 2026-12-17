@@ -425,6 +425,13 @@ final class RemoteTools
         return ['job_id' => $job['job_id'], 'project' => $project, 'action' => $action, 'target' => 'remote', 'status' => 'queued'];
     }
 
+    public function cancel(string $jobId): array
+    {
+        if($this->projectQueue()->status($jobId)===null)
+            throw new \RuntimeException('Only managed remote project jobs support cancellation');
+        return $this->projectQueue()->cancel($jobId);
+    }
+
     public function status(string $jobId): array
     {
         $managed = $this->projectQueue()->status($jobId);

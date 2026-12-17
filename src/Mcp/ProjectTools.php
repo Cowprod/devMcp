@@ -1177,6 +1177,8 @@ final class ProjectTools
      */
     public function jobCancel(string $job_id): array
     {
+        if($this->remoteTools!==null&&$this->remoteTools->isRemoteJob($job_id))
+            return $this->remoteTools->cancel($job_id);
         return $this->jobs->cancel($job_id);
     }
 

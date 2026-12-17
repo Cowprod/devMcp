@@ -136,7 +136,8 @@ final class RemoteProjectQueue
                 $request['configuration']=['port'=>null,'variables'=>[]];$request['allow_legacy_workspace']=(bool)$record['ready'];
             }
         }
-        $this->db->prepare('INSERT INTO dm_remote_project_job (id,project_id,machine_id,deployment_id,operation,request_json,expires_at) VALUES (?,?,?,?,?,?,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE))')
+        $lease=$operation==='agent_update'?'24 HOUR':'10 MINUTE';
+        $this->db->prepare('INSERT INTO dm_remote_project_job (id,project_id,machine_id,deployment_id,operation,request_json,expires_at) VALUES (?,?,?,?,?,?,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL '.$lease.'))')
             ->execute([$id, $project, $record['machine_id'], $record['deployment_id'], $operation, json_encode($request, JSON_THROW_ON_ERROR)]);
         return ['job_id' => $id, 'project' => $project, 'action' => $operation, 'target' => 'remote', 'status' => 'queued'];
     }
@@ -154,6 +155,7 @@ final class RemoteProjectQueue
         }
         $stored=$r['result_json']===null?null:json_decode($r['result_json'],true,32,JSON_THROW_ON_ERROR);
         $progress=is_array($stored['progress']??null)?$stored['progress']:null;
+        $cancel=is_array($stored['cancel_requested']??null)?$stored['cancel_requested']:null;
         $claimedAt=$r['claimed_at'];
         $seen=$r['state']==='claimed'&&is_string($claimedAt)?strtotime($claimedAt.' UTC'):false;
         $age=$seen===false?null:max(0,time()-$seen);
@@ -163,8 +165,110 @@ final class RemoteProjectQueue
             'last_heartbeat_at' => $progress!==null?$claimedAt:null,
             'heartbeat_age_seconds' => $age,
             'stalled' => $r['state']==='claimed'&&$age!==null&&$age>120,
+            'cancel_requested' => $cancel!==null,'cancellation'=>$cancel,
             'progress' => $progress,
             'result' => $progress!==null?null:$stored];
+    }
+
+
+    /** A claimed job is not called cancelled until the agent confirms its processes stopped. */
+    public function cancel(string $id): array
+    {
+        if(preg_match('/^[a-f0-9]{32}$/D',$id)!==1)throw new RuntimeException('Invalid remote job identity');
+        $this->db->beginTransaction();
+        try{
+            $suffix=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' FOR UPDATE';
+            $q=$this->db->prepare('SELECT id,state,result_json FROM dm_remote_project_job WHERE id=?'.$suffix);
+            $q->execute([$id]);$row=$q->fetch(PDO::FETCH_ASSOC);
+            if(!is_array($row))throw new RuntimeException('Unknown remote job');
+            $state=$row['state'];
+            if(in_array($state,['cancelled','expired','failed','succeeded'],true)){
+                $this->db->commit();return $this->status($id);
+            }
+            $history=CowprodRegistryHistory::configured($this->db,$this->catalogueConfig,'mcp:job-cancel');
+            $history?->archiver('dm_remote_project_job',$id);
+            if(in_array($state,['queued','preparing'],true)){
+                $result=json_encode(['ok'=>false,'cancelled'=>true,'error'=>'Cancelled before execution'],JSON_THROW_ON_ERROR);
+                $this->db->prepare("UPDATE dm_remote_project_job SET state='cancelled',finished_at=UTC_TIMESTAMP(6),result_json=? WHERE id=? AND state IN ('queued','preparing')")
+                    ->execute([$result,$id]);
+            }elseif($state==='claimed'){
+                $stored=$row['result_json']===null?[]:json_decode($row['result_json'],true,16,JSON_THROW_ON_ERROR);
+                if(!is_array($stored))$stored=[];
+                if(!isset($stored['cancel_requested']))$stored['cancel_requested']=['requested_at'=>gmdate('Y-m-d\TH:i:s\Z'),'reason'=>'user'];
+                $this->db->prepare("UPDATE dm_remote_project_job SET result_json=? WHERE id=? AND state='claimed'")
+                    ->execute([json_encode($stored,JSON_THROW_ON_ERROR),$id]);
+            }else throw new RuntimeException('Remote job is not cancellable');
+            $this->db->commit();
+        }catch(\Throwable $error){if($this->db->inTransaction())$this->db->rollBack();throw $error;}
+        return $this->status($id);
+    }
+
+    /** Polled by a separate LaunchAgent, independently of poll.lock. */
+    public function control(string $machine,bool $claimUpdates=true): array
+    {
+        if(preg_match('/^[a-f0-9]{32}$/D',$machine)!==1)throw new RuntimeException('Invalid machine identity');
+        $q=$this->db->prepare("SELECT id,result_json,expires_at FROM dm_remote_project_job WHERE machine_id=? AND state='claimed' ORDER BY created_at LIMIT 64");
+        $q->execute([$machine]);$controls=[];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+            $stored=$row['result_json']===null?[]:json_decode($row['result_json'],true,16,JSON_THROW_ON_ERROR);
+            $cancel=is_array($stored['cancel_requested']??null);
+            // Require a second full lease interval before watchdog termination.
+            $expired=is_string($row['expires_at'])&&strtotime($row['expires_at'].' UTC')<time()-600;
+            if(!$expired&&!$cancel)continue;
+            $controls[]=['job_id'=>$row['id'],'reason'=>$cancel?'cancelled':'expired'];
+            if(count($controls)===4)break;
+        }
+        $update=$claimUpdates?$this->claimAgentUpdate($machine):null;
+        return ['controls'=>$controls,'updates'=>$update===null?[]:[$update]];
+    }
+
+    private function claimAgentUpdate(string $machine): ?array
+    {
+        $this->db->beginTransaction();
+        try{
+            $suffix=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' FOR UPDATE';
+            $sql="SELECT j.id,j.request_json FROM dm_remote_project_job j
+                JOIN dm_remote_project p ON p.deployment_id=j.deployment_id AND p.project_id=j.project_id AND p.machine_id=j.machine_id
+                JOIN dm_deployment d ON d.id=p.deployment_id AND d.machine_id=j.machine_id AND d.enabled=1
+                JOIN dm_machine m ON m.id=j.machine_id AND m.status='active'
+                WHERE j.machine_id=? AND j.operation='agent_update' AND j.state='queued'
+                AND j.expires_at>UTC_TIMESTAMP(6) ORDER BY j.created_at LIMIT 1".$suffix;
+            $q=$this->db->prepare($sql);$q->execute([$machine]);$row=$q->fetch(PDO::FETCH_ASSOC);
+            if(is_array($row))$this->db->prepare("UPDATE dm_remote_project_job SET state='claimed',claimed_at=UTC_TIMESTAMP(6) WHERE id=? AND state='queued'")
+                ->execute([$row['id']]);
+            $this->db->commit();
+            return is_array($row)?json_decode($row['request_json'],true,32,JSON_THROW_ON_ERROR):null;
+        }catch(\Throwable $error){if($this->db->inTransaction())$this->db->rollBack();throw $error;}
+    }
+
+    /** Called only by the authenticated supervisor after verified termination. */
+    public function confirmStop(string $machine,string $id,array $receipt): void
+    {
+        if($receipt!==['stopped'=>true,'reason'=>'cancelled']&&$receipt!==['stopped'=>true,'reason'=>'expired'])
+            throw new RuntimeException('Invalid process stop receipt');
+        $this->db->beginTransaction();
+        try{
+            $suffix=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' FOR UPDATE';
+            $q=$this->db->prepare('SELECT state,result_json,expires_at FROM dm_remote_project_job WHERE id=? AND machine_id=?'.$suffix);
+            $q->execute([$id,$machine]);$row=$q->fetch(PDO::FETCH_ASSOC);
+            if(!is_array($row))throw new RuntimeException('Unknown controlled job');
+            $target=$receipt['reason']==='cancelled'?'cancelled':'expired';
+            if($row['state']===$target){$this->db->commit();return;}
+            if($row['state']!=='claimed')throw new RuntimeException('Controlled job is no longer claimed');
+            $stored=$row['result_json']===null?[]:json_decode($row['result_json'],true,16,JSON_THROW_ON_ERROR);
+            if($target==='cancelled'&&!is_array($stored['cancel_requested']??null))
+                throw new RuntimeException('No cancellation was requested');
+            if($target==='expired'&&strtotime($row['expires_at'].' UTC')>=time()-600)
+                throw new RuntimeException('Watchdog safety interval has not elapsed');
+            $history=CowprodRegistryHistory::configured($this->db,$this->catalogueConfig,'agent:'.$machine);
+            $history?->archiver('dm_remote_project_job',$id);
+            $result=json_encode(['ok'=>false,'cancelled'=>$target==='cancelled',
+                'error'=>$target==='cancelled'?'Agent confirmed process termination':'Agent watchdog terminated an expired job',
+                'progress'=>$stored['progress']??null],JSON_THROW_ON_ERROR);
+            $this->db->prepare("UPDATE dm_remote_project_job SET state=?,result_json=?,finished_at=UTC_TIMESTAMP(6) WHERE id=? AND machine_id=? AND state='claimed'")
+                ->execute([$target,$result,$id,$machine]);
+            $this->db->commit();
+        }catch(\Throwable $error){if($this->db->inTransaction())$this->db->rollBack();throw $error;}
     }
 
     public function claim(string $machine): ?array
@@ -180,17 +284,17 @@ final class RemoteProjectQueue
                 foreach ($late->fetchAll(PDO::FETCH_ASSOC) as $row)
                     $history->modifier('dm_remote_project_job','deployment_id=?',[$row['deployment_id']], 'id=?',[$row['id']]);
                 $history->modifier('dm_remote_project_job', "state='expired',finished_at=UTC_TIMESTAMP(6)", [],
-                    "machine_id=? AND state IN ('preparing','queued','claimed') AND expires_at<=UTC_TIMESTAMP(6)",[$machine]);
+                    "machine_id=? AND state IN ('preparing','queued') AND expires_at<=UTC_TIMESTAMP(6)",[$machine]);
             } else {
                 $this->db->prepare('UPDATE dm_remote_project_job j JOIN dm_remote_project p ON p.project_id=j.project_id AND p.machine_id=j.machine_id SET j.deployment_id=p.deployment_id WHERE j.machine_id=? AND j.deployment_id IS NULL')->execute([$machine]);
-                $this->db->prepare("UPDATE dm_remote_project_job SET state='expired',finished_at=UTC_TIMESTAMP(6) WHERE machine_id=? AND state IN ('preparing','queued','claimed') AND expires_at<=UTC_TIMESTAMP(6)")->execute([$machine]);
+                $this->db->prepare("UPDATE dm_remote_project_job SET state='expired',finished_at=UTC_TIMESTAMP(6) WHERE machine_id=? AND state IN ('preparing','queued') AND expires_at<=UTC_TIMESTAMP(6)")->execute([$machine]);
             }
-            $q = $this->db->prepare("SELECT j.id,j.request_json FROM dm_remote_project_job j JOIN dm_remote_project p ON p.deployment_id=j.deployment_id AND p.project_id=j.project_id AND p.machine_id=j.machine_id JOIN dm_deployment d ON d.id=p.deployment_id AND d.project_id=j.project_id AND d.machine_id=j.machine_id JOIN dm_machine m ON m.id=j.machine_id WHERE j.machine_id=? AND m.status='active' AND d.enabled=1 AND (j.state='queued' OR (j.state='claimed' AND j.claimed_at<DATE_SUB(UTC_TIMESTAMP(6),INTERVAL 180 SECOND))) AND j.expires_at>UTC_TIMESTAMP(6) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE");
+            $q = $this->db->prepare("SELECT j.id,j.request_json FROM dm_remote_project_job j JOIN dm_remote_project p ON p.deployment_id=j.deployment_id AND p.project_id=j.project_id AND p.machine_id=j.machine_id JOIN dm_deployment d ON d.id=p.deployment_id AND d.project_id=j.project_id AND d.machine_id=j.machine_id JOIN dm_machine m ON m.id=j.machine_id WHERE j.machine_id=? AND m.status='active' AND d.enabled=1 AND j.state='queued' AND j.operation<>'agent_update' AND j.expires_at>UTC_TIMESTAMP(6) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE");
             $q->execute([$machine]);
             $r = $q->fetch(PDO::FETCH_ASSOC);
             if ($r !== false) {
                 $history?->archiver('dm_remote_project_job',$r['id']);
-                $this->db->prepare("UPDATE dm_remote_project_job SET state='claimed',claimed_at=UTC_TIMESTAMP(6) WHERE id=? AND state IN ('queued','claimed')")->execute([$r['id']]);
+                $this->db->prepare("UPDATE dm_remote_project_job SET state='claimed',claimed_at=UTC_TIMESTAMP(6) WHERE id=? AND state='queued'")->execute([$r['id']]);
             }
             $this->db->commit();
             return $r === false ? null : json_decode($r['request_json'], true, 32, JSON_THROW_ON_ERROR);
