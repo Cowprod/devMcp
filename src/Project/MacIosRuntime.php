@@ -10,6 +10,7 @@ final class MacIosRuntime
 {
     private static ?\Closure $heartbeat=null;
     private static ?string $buildTempDir=null;
+    private static ?string $buildStage=null;
     private const DEFAULT_BUILD_VOLUME='/Volumes/SSD1TO';
     private const MIN_FREE_BUILD_BYTES=21474836480;
     public static function capabilities(): array
@@ -81,6 +82,7 @@ final class MacIosRuntime
             if(is_file($resultFile))return json_decode(file_get_contents($resultFile),true,16,JSON_THROW_ON_ERROR);
             if(file_exists($output))throw new RuntimeException('Previous build incomplete; inspect its log and start a new job');
             $log=$output.'/build.log';
+            self::progress('validating-project');
             $configFile=$source.'/.devmcp/ios.json';
             try {
                 if(!is_file($configFile)||is_link($configFile))throw new RuntimeException('Missing .devmcp/ios.json build configuration');
@@ -90,10 +92,12 @@ final class MacIosRuntime
                 MobileBuildRetention::begin($workspace,'ios',$id,$tools['build_start']??null,$externalParent);
                 throw $error;
             }
+            self::progress('checking-xcode');
             $caps=self::capabilities();
             if(!$caps['full_xcode'])throw new RuntimeException('Full Xcode is required; install it and complete first launch');
             $team = $args['target'] === 'device' ? MacSigningTeams::requireTeam($args['team_id'] ?? $config['team_id'], $caps['signing_teams']) : null;
             MobileBuildRetention::begin($workspace,'ios',$id,$tools['build_start']??null,$externalParent);
+            self::progress('preparing-build');
             $temporary=$output.'/tmp';
             if(!mkdir($temporary,0700))throw new RuntimeException('External iOS temporary directory unavailable');
             self::$buildTempDir=$temporary;
@@ -111,6 +115,7 @@ final class MacIosRuntime
                 $environment=MacCordovaIos::environment($tools);
                 $environment['TMPDIR']=$temporary.'/';
                 $environment['npm_config_cache']=$parent.'/npm-cache';
+                self::progress('preparing-cordova');
                 $prepared=MacCordovaIos::prepare($source,$config,$output,$tools,$environment,$run);
                 $source=$prepared['root'];$container=$prepared['container'];
             }else{
@@ -121,6 +126,7 @@ final class MacIosRuntime
             $common=['/usr/bin/xcodebuild',$config['kind']==='project'?'-project':'-workspace',$container,
                 '-scheme',$config['scheme'],'-configuration',$config['configuration'],'-derivedDataPath',$output.'/DerivedData',
                 '-clonedSourcePackagesDirPath',$parent.'/SourcePackages'];
+            self::progress('xcode-build');
             if($target==='simulator') {
                 $run([...$common,'-destination','generic/platform=iOS Simulator','CODE_SIGNING_ALLOWED=NO','build']);
                 $apps=glob($output.'/DerivedData/Build/Products/'.$config['configuration'].'-iphonesimulator/*.app')?:[];
@@ -146,6 +152,7 @@ final class MacIosRuntime
                 $artifact=$files[0];$signed=true;
             }
             $info=$target==='simulator'?$apps[0].'/Info.plist':$archive.'/Products/Applications/'.basename((glob($archive.'/Products/Applications/*.app')?:[''])[0]).'/Info.plist';
+            self::progress('reading-artifact');
             $metadata=json_decode(self::capture(['/usr/bin/plutil','-convert','json','-o','-',$info]),true,32,JSON_THROW_ON_ERROR);
             $result=['project_id'=>$job['project_id'],'revision'=>$revision,'build_id'=>$id,'target'=>$target,
                 'signed'=>$signed,'artifact_local'=>$artifact,'size'=>filesize($artifact),'sha256'=>hash_file('sha256',$artifact),
@@ -157,7 +164,7 @@ final class MacIosRuntime
         } catch(\Throwable $error) {
             if(isset($log)&&is_file($log))file_put_contents($log,"\n[devMcp] FAILED: ".$error->getMessage()."\n",FILE_APPEND);
             throw new RuntimeException($error->getMessage().(isset($log)?"\n".self::tail($log):''),previous:$error);
-        } finally {self::$heartbeat=null;self::$buildTempDir=null;flock($lock,LOCK_UN);fclose($lock);}
+        } finally {self::$heartbeat=null;self::$buildTempDir=null;self::$buildStage=null;flock($lock,LOCK_UN);fclose($lock);}
     }
 
     public static function arguments(array $args): void
@@ -199,6 +206,37 @@ final class MacIosRuntime
         $environment['PATH']='/usr/bin:/bin:/usr/sbin:/sbin'.(is_string($previousPath)&&$previousPath!==''?':'.$previousPath:'');
         return $environment;
     }
+
+    /** Publish bounded progress without disclosing command arguments or source paths. */
+    private static function progress(string $stage,?int $pid=null,?string $log=null,?int $elapsed=null): void
+    {
+        self::$buildStage=$stage;
+        if(self::$heartbeat===null)return;
+        $tail=$log!==null&&is_file($log)?self::tail($log):'';
+        (self::$heartbeat)(['stage'=>$stage,'pid'=>$pid,'elapsed_seconds'=>$elapsed,
+            'log_bytes'=>$log!==null&&is_file($log)?(int)filesize($log):0,
+            'log_tail'=>substr($tail,-2048)]);
+    }
+    private static function commandStage(array $argv): string
+    {
+        $binary=basename((string)($argv[0]??''));
+        if($binary==='xcodebuild'){
+            if(in_array('-exportArchive',$argv,true))return 'exporting-ipa';
+            if(in_array('archive',$argv,true))return 'archiving-xcode';
+            return 'compiling-xcode';
+        }
+        if($binary==='npm'){
+            if(in_array('ci',$argv,true))return 'installing-npm-dependencies';
+            return 'running-npm';
+        }
+        if($binary==='brew')return 'installing-cocoapods';
+        if($binary==='pod')return 'checking-cocoapods';
+        if($binary==='ditto')return 'packaging-simulator';
+        if($binary==='plutil')return 'reading-metadata';
+        if(in_array('prepare',$argv,true))return 'preparing-cordova-platform';
+        return 'preparing-toolchain';
+    }
+
     private static function command(array $argv,string $cwd,string $log,?array $environment=null): void
     {
         file_put_contents($log,"\n[devMcp] ".json_encode($argv,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n",FILE_APPEND);
@@ -208,9 +246,12 @@ final class MacIosRuntime
         $p=proc_open($argv,[0=>['file','/dev/null','r'],1=>['file',$log,'a'],2=>['file',$log,'a']],$pipes,$cwd,$environment);
         if(!is_resource($p))throw new RuntimeException('iOS build process unavailable');
         $start=microtime(true);$lastHeartbeat=0.0;
+        $stage=self::commandStage($argv);
+        $pid=proc_get_status($p)['pid']??null;
+        self::progress($stage,is_int($pid)?$pid:null,$log,0);
         do {
             if(self::$heartbeat!==null&&microtime(true)-$lastHeartbeat>20){
-                try{(self::$heartbeat)();$lastHeartbeat=microtime(true);}
+                try{self::progress($stage,is_int($pid)?$pid:null,$log,(int)(microtime(true)-$start));$lastHeartbeat=microtime(true);}
                 catch(\Throwable $error){proc_terminate($p);proc_close($p);throw $error;}
             }
             $status=proc_get_status($p);
