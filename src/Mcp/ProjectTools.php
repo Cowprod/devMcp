@@ -1154,7 +1154,15 @@ final class ProjectTools
                 throw new InvalidArgumentException('Remote output does not support offsets or custom chunk sizes');
             }
             $job = $this->remoteTools->status($job_id);
-            return [...$job, 'stdout' => ['data' => '', 'next_offset' => 0, 'eof' => true], 'stderr' => ['data' => '', 'next_offset' => 0, 'eof' => true]];
+            // Remote builds upload bounded progress snapshots, not a byte-addressable
+            // stdout stream. Do not invent offsets for a tail-only log.
+            $tail=is_string($job['progress']['log_tail']??null)?$job['progress']['log_tail']:'';
+            $snapshot=($job['progress']??null)!==null;
+            return [...$job, 'output_mode'=>$snapshot?'recent_tail_snapshot':'unavailable',
+                'stdout' => ['data' => $tail, 'next_offset' => 0,
+                    'eof' => !$snapshot||!in_array($job['status'],['claimed','queued'],true),
+                    'truncated' => $snapshot&&($job['progress']['log_bytes']??0)>strlen($tail)],
+                'stderr' => ['data' => '', 'next_offset' => 0, 'eof' => true]];
         }
         return $this->jobs->output(
             $job_id,
