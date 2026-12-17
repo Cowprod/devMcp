@@ -116,7 +116,7 @@ final class MacIosRuntime
                 $environment['TMPDIR']=$temporary.'/';
                 $environment['npm_config_cache']=$parent.'/npm-cache';
                 self::progress('preparing-cordova');
-                $prepared=MacCordovaIos::prepare($source,$config,$output,$tools,$environment,$run);
+                $prepared=MacCordovaIos::prepare($source,$config,$output,$tools,$environment,$run,'ios',static function():void{self::progress('copying-cordova-sources');});
                 $source=$prepared['root'];$container=$prepared['container'];
             }else{
                 $container=$source.'/'.$config['path'];
@@ -213,9 +213,11 @@ final class MacIosRuntime
         self::$buildStage=$stage;
         if(self::$heartbeat===null)return;
         $tail=$log!==null&&is_file($log)?self::tail($log):'';
+        $tail=substr($tail,-2048);
+        if(preg_match('//u',$tail)!==1)$tail='[Non-UTF-8 build output omitted]';
         (self::$heartbeat)(['stage'=>$stage,'pid'=>$pid,'elapsed_seconds'=>$elapsed,
             'log_bytes'=>$log!==null&&is_file($log)?(int)filesize($log):0,
-            'log_tail'=>substr($tail,-2048)]);
+            'log_tail'=>$tail]);
     }
     private static function commandStage(array $argv): string
     {
