@@ -152,10 +152,19 @@ final class RemoteProjectQueue
         if ($r === false) {
             return null;
         }
+        $stored=$r['result_json']===null?null:json_decode($r['result_json'],true,32,JSON_THROW_ON_ERROR);
+        $progress=is_array($stored['progress']??null)?$stored['progress']:null;
+        $claimedAt=$r['claimed_at'];
+        $age=$r['state']==='claimed'&&is_string($claimedAt)?time()-strtotime($claimedAt.' UTC'):null;
+        $age=is_int($age)?max(0,$age):null;
         return ['job_id' => $r['id'], 'project' => $r['project_id'],'deployment_id'=>$r['deployment_id'], 'action' => $r['operation'],
             'target' => 'remote', 'status' => $r['state'], 'created_at' => $r['created_at'],
-            'started_at' => $r['claimed_at'], 'finished_at' => $r['finished_at'],
-            'result' => $r['result_json'] === null ? null : json_decode($r['result_json'], true, 32, JSON_THROW_ON_ERROR)];
+            'started_at' => $progress['started_at']??$claimedAt, 'finished_at' => $r['finished_at'],
+            'last_heartbeat_at' => $progress!==null?$claimedAt:null,
+            'heartbeat_age_seconds' => $age,
+            'stalled' => $r['state']==='claimed'&&$age!==null&&$age>120,
+            'progress' => $progress,
+            'result' => $progress!==null&&$r['state']==='claimed'?null:$stored];
     }
 
     public function claim(string $machine): ?array
