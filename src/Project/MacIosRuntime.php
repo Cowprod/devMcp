@@ -39,7 +39,7 @@ final class MacIosRuntime
         $mounted=$stat!==false&&$parent!==false&&$stat['dev']!==$parent['dev'];
         $free=$mounted?@disk_free_space($volume):false;
         $writable=$mounted&&is_writable($volume);
-        $ready=$writable&&is_int($free)&&$free>=self::MIN_FREE_BUILD_BYTES;
+        $ready=$writable&&(is_int($free)||is_float($free))&&$free>=self::MIN_FREE_BUILD_BYTES;
         return ['volume'=>$volume,'mounted'=>$mounted,'writable'=>$writable,'free_bytes'=>$free===false?null:(int)$free,
             'minimum_free_bytes'=>self::MIN_FREE_BUILD_BYTES,'ready'=>$ready,
             'policy'=>'External volume required; never fall back to the internal disk'];
