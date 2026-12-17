@@ -168,7 +168,7 @@ final class RemoteProjectQueue
             'stalled' => $r['state']==='claimed'&&$age!==null&&$age>120,
             'cancel_requested' => $cancel!==null,'cancellation'=>$cancel,
             'progress' => $progress,
-            'result' => $progress!==null?null:$stored];
+            'result' => in_array($r['state'],['preparing','queued','claimed'],true)?null:$stored];
     }
 
 

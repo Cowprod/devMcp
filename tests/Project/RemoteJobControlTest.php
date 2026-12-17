@@ -52,6 +52,7 @@ final class RemoteJobControlTest extends TestCase
         catch(RuntimeException $error){self::assertStringContainsString('Invalid process stop receipt',$error->getMessage());}
         $queue->confirmStop(str_repeat('a',32),$id,['stopped'=>true,'reason'=>'cancelled']);
         self::assertSame('cancelled',$queue->status($id)['status']);
+        self::assertTrue($queue->status($id)['result']['cancelled']);
         $queue->confirmStop(str_repeat('a',32),$id,['stopped'=>true,'reason'=>'cancelled']);
     }
     public function testWatchdogRequiresSecondExpiredLeaseWindow(): void

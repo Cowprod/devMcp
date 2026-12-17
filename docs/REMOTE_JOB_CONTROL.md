@@ -3,6 +3,7 @@
 ## Contrôle et états
 
 - `job_cancel` : un job `queued` est directement `cancelled`. Un job `claimed` reste `claimed` avec `cancel_requested=true` jusqu'à confirmation de l'agent.
+- Compatibilité SQL : le statut public `cancelled` est persisté comme `state=failed` et `result_json.cancelled=true` ; aucune modification de l'ENUM existant n'est nécessaire.
 - La file `control` passe par le point d'entrée authentifié déjà existant `/v1/agent/job-poll`. Elle ne dépend pas du verrou `poll.lock`.
 - Le LaunchAgent `net.cowprod.devmcp.control` fonctionne toutes les 30 secondes. Il gère les arrêts demandés, les jobs dont le bail a expiré depuis 10 minutes supplémentaires et les demandes `agent_update`.
 - L'agent marque le job et son PID dans `state/active-project-job.json`. Le contrôleur vérifie le PID, son heure de lancement, le propriétaire, le script exact et le chemin de configuration avant de signaler son arbre de processus.
