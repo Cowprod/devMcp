@@ -37,7 +37,7 @@ final class MacCordovaIos
     }
 
     /** @param callable(array,string):void $run */
-    public static function prepare(string $snapshot,array $config,string $output,array $tools,array $environment,callable $run,string $platform='ios'): array
+    public static function prepare(string $snapshot,array $config,string $output,array $tools,array $environment,callable $run,string $platform='ios',?callable $copyHeartbeat=null): array
     {
         $relative=$config['path']==='.'?'':$config['path'];
         $original=$snapshot.($relative===''?'':'/'.$relative);
@@ -45,7 +45,7 @@ final class MacCordovaIos
         self::validateProject($original,$config,$platform);
         $copy=$output.'/cordova-source';
         if(file_exists($copy)||is_link($copy))throw new RuntimeException('Cordova build copy already exists');
-        self::copySources($snapshot,$copy);
+        self::copySources($snapshot,$copy,$copyHeartbeat);
         $root=$copy.($relative===''?'':'/'.$relative);
         $node=$tools['node'];$npm=realpath(dirname($node).'/npm');
         if(!is_string($npm)||!is_file($npm))throw new RuntimeException('npm is missing beside the configured Node runtime');
@@ -82,11 +82,13 @@ final class MacCordovaIos
             ||($tools['backend_revision']??null)!==$revision)throw new RuntimeException('Deploy this exact source revision as the project backend before building the mobile app');
     }
 
-    public static function copySources(string $source,string $destination): void
+    public static function copySources(string $source,string $destination,?callable $heartbeat=null): void
     {
         if(!mkdir($destination,0700))throw new RuntimeException('Cannot create Cordova build copy');
         $iterator=new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($source,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::SELF_FIRST);
+        $lastProgress=microtime(true);
         foreach($iterator as $file){
+            if($heartbeat!==null&&microtime(true)-$lastProgress>=15){$heartbeat();$lastProgress=microtime(true);}
             if($file->isLink())throw new RuntimeException('Source snapshot must not contain links');
             $path=$destination.'/'.substr($file->getPathname(),strlen($source)+1);
             if($file->isDir()){if(!mkdir($path,0755))throw new RuntimeException('Cannot copy Cordova source directory');}
