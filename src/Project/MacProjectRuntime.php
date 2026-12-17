@@ -47,6 +47,8 @@ final class MacProjectRuntime extends RemoteProjectRuntime
         if($job['operation']==='ios_capabilities')return MacIosRuntime::capabilities();
         $package=RemoteProjectPackage::validate($job['package']??[]);
         if($package['project_id']!==$project||$package['repository']!==$meta['repository'])throw new RuntimeException('iOS build source repository mismatch');
+        if($job['operation']==='ios_build'&&isset($policy['heartbeat'])&&is_callable($policy['heartbeat']))
+            ($policy['heartbeat'])(['stage'=>'staging-source','pid'=>null,'elapsed_seconds'=>0,'log_bytes'=>0,'log_tail'=>'']);
         static::stage($workspace,$package);
         $tools=require dirname(__DIR__,2).'/agent-settings.php';
         $tools['build_start']=$policy['build_start']??null;
