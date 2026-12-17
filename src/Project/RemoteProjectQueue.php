@@ -156,11 +156,12 @@ final class RemoteProjectQueue
         $stored=$r['result_json']===null?null:json_decode($r['result_json'],true,32,JSON_THROW_ON_ERROR);
         $progress=is_array($stored['progress']??null)?$stored['progress']:null;
         $cancel=is_array($stored['cancel_requested']??null)?$stored['cancel_requested']:null;
+        $publicState=$r['state']==='failed'&&($stored['cancelled']??false)===true?'cancelled':$r['state'];
         $claimedAt=$r['claimed_at'];
         $seen=$r['state']==='claimed'&&is_string($claimedAt)?strtotime($claimedAt.' UTC'):false;
         $age=$seen===false?null:max(0,time()-$seen);
         return ['job_id' => $r['id'], 'project' => $r['project_id'],'deployment_id'=>$r['deployment_id'], 'action' => $r['operation'],
-            'target' => 'remote', 'status' => $r['state'], 'created_at' => $r['created_at'],
+            'target' => 'remote', 'status' => $publicState, 'created_at' => $r['created_at'],
             'started_at' => $progress['started_at']??$claimedAt, 'finished_at' => $r['finished_at'],
             'last_heartbeat_at' => $progress!==null?$claimedAt:null,
             'heartbeat_age_seconds' => $age,
@@ -189,7 +190,7 @@ final class RemoteProjectQueue
             $history?->archiver('dm_remote_project_job',$id);
             if(in_array($state,['queued','preparing'],true)){
                 $result=json_encode(['ok'=>false,'cancelled'=>true,'error'=>'Cancelled before execution'],JSON_THROW_ON_ERROR);
-                $this->db->prepare("UPDATE dm_remote_project_job SET state='cancelled',finished_at=UTC_TIMESTAMP(6),result_json=? WHERE id=? AND state IN ('queued','preparing')")
+                $this->db->prepare("UPDATE dm_remote_project_job SET state='failed',finished_at=UTC_TIMESTAMP(6),result_json=? WHERE id=? AND state IN ('queued','preparing')")
                     ->execute([$result,$id]);
             }elseif($state==='claimed'){
                 $stored=$row['result_json']===null?[]:json_decode($row['result_json'],true,16,JSON_THROW_ON_ERROR);
@@ -253,9 +254,12 @@ final class RemoteProjectQueue
             $q->execute([$id,$machine]);$row=$q->fetch(PDO::FETCH_ASSOC);
             if(!is_array($row))throw new RuntimeException('Unknown controlled job');
             $target=$receipt['reason']==='cancelled'?'cancelled':'expired';
-            if($row['state']===$target){$this->db->commit();return;}
-            if($row['state']!=='claimed')throw new RuntimeException('Controlled job is no longer claimed');
+            $storageState=$target==='cancelled'?'failed':'expired';
             $stored=$row['result_json']===null?[]:json_decode($row['result_json'],true,16,JSON_THROW_ON_ERROR);
+            if($row['state']===$storageState&&($target==='expired'||($stored['cancelled']??false)===true)){
+                $this->db->commit();return;
+            }
+            if($row['state']!=='claimed')throw new RuntimeException('Controlled job is no longer claimed');
             if($target==='cancelled'&&!is_array($stored['cancel_requested']??null))
                 throw new RuntimeException('No cancellation was requested');
             if($target==='expired'&&strtotime($row['expires_at'].' UTC')>=time()-600)
@@ -266,7 +270,7 @@ final class RemoteProjectQueue
                 'error'=>$target==='cancelled'?'Agent confirmed process termination':'Agent watchdog terminated an expired job',
                 'progress'=>$stored['progress']??null],JSON_THROW_ON_ERROR);
             $this->db->prepare("UPDATE dm_remote_project_job SET state=?,result_json=?,finished_at=UTC_TIMESTAMP(6) WHERE id=? AND machine_id=? AND state='claimed'")
-                ->execute([$target,$result,$id,$machine]);
+                ->execute([$storageState,$result,$id,$machine]);
             $this->db->commit();
         }catch(\Throwable $error){if($this->db->inTransaction())$this->db->rollBack();throw $error;}
     }
