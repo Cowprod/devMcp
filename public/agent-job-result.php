@@ -56,10 +56,34 @@ try {
     }
     if($iosHeartbeat){
         (new AgentAuthenticator($db))->authenticate($machineId,$matches[1]);
-        if($payload['result']!==['running'=>true])throw new RuntimeException('Invalid iOS heartbeat');
-        $query=$db->prepare("UPDATE dm_remote_project_job SET claimed_at=UTC_TIMESTAMP(6),expires_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE) WHERE id=? AND machine_id=? AND state='claimed' AND operation IN ('ios_build','android_build')");
-        $query->execute([$payload['job_id'],$machineId]);
-        if($query->rowCount()!==1)throw new RuntimeException('iOS build lease lost');
+        $progress=$payload['result'];
+        if(($progress['running']??null)!==true||array_diff(array_keys($progress),['running','stage','pid','elapsed_seconds','log_bytes','log_tail']))
+            throw new RuntimeException('Invalid mobile heartbeat fields');
+        if(isset($progress['stage'])&&(!is_string($progress['stage'])||preg_match('/^[a-z][a-z0-9-]{0,63}$/D',$progress['stage'])!==1))
+            throw new RuntimeException('Invalid mobile build stage');
+        foreach(['pid','elapsed_seconds','log_bytes'] as $key)
+            if(isset($progress[$key])&&(!is_int($progress[$key])||$progress[$key]<0||$progress[$key]>2147483647))
+                throw new RuntimeException('Invalid mobile progress counter');
+        if(isset($progress['log_tail'])&&(!is_string($progress['log_tail'])||strlen($progress['log_tail'])>2048||preg_match('//u',$progress['log_tail'])!==1))
+            throw new RuntimeException('Invalid mobile log tail');
+        $db->beginTransaction();
+        try{
+            $select=$db->prepare("SELECT claimed_at,result_json FROM dm_remote_project_job WHERE id=? AND machine_id=? AND state='claimed' AND operation IN ('ios_build','android_build') FOR UPDATE");
+            $select->execute([$payload['job_id'],$machineId]);
+            $previous=$select->fetch(PDO::FETCH_ASSOC);
+            if(!is_array($previous))throw new RuntimeException('Mobile build lease lost');
+            $old=$previous['result_json']===null?[]:json_decode($previous['result_json'],true,16,JSON_THROW_ON_ERROR);
+            $previousProgress=is_array($old['progress']??null)?$old['progress']:[];
+            $started=$previousProgress['started_at']??$previous['claimed_at'];
+            $snapshot=['started_at'=>$started,'stage'=>$progress['stage']??($previousProgress['stage']??'running'),
+                'pid'=>$progress['pid']??null,'elapsed_seconds'=>$progress['elapsed_seconds']??null,
+                'log_bytes'=>$progress['log_bytes']??null,
+                'log_tail'=>$progress['log_tail']??($previousProgress['log_tail']??'')];
+            $update=$db->prepare("UPDATE dm_remote_project_job SET claimed_at=UTC_TIMESTAMP(6),expires_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE),result_json=? WHERE id=? AND machine_id=? AND state='claimed'");
+            $update->execute([json_encode(['progress'=>$snapshot],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),$payload['job_id'],$machineId]);
+            if($update->rowCount()!==1)throw new RuntimeException('Mobile build heartbeat was not saved');
+            $db->commit();
+        }catch(Throwable $error){if($db->inTransaction())$db->rollBack();throw $error;}
         echo '{"protocol_version":1,"ok":true}';exit;
     }
     if($iosUpload){
