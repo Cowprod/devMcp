@@ -20,12 +20,6 @@ if (!$capabilitiesActive)
 foreach (explode(';', $sql) as $statement) {
     if (trim($statement) !== '') $migration->exec($statement);
 }
-// Existing installations already have the table: extend the ENUM exactly once.
-$state=$migration->query("SHOW COLUMNS FROM dm_remote_project_job LIKE 'state'")->fetch(PDO::FETCH_ASSOC);
-if(!is_array($state)||!is_string($state['Type']??null))
-    throw new RuntimeException('Remote project job state schema unavailable');
-if(!str_contains($state['Type'],"'cancelled'"))
-    $migration->exec("ALTER TABLE dm_remote_project_job MODIFY COLUMN state ENUM('preparing','queued','claimed','succeeded','failed','expired','cancelled') NOT NULL DEFAULT 'queued'");
 // Both FPM and the MCP runtime use these tables. Grant existing accounts only.
 preg_match('/(?:^|;)dbname=([^;]+)/', $admin['dsn'], $match);
 $database = $match[1] ?? '';
@@ -33,6 +27,13 @@ if ($database==='' || strlen($database)>64 || str_contains($database,"\0")) thro
 $quotedDatabase='`'.str_replace('`','``',$database).'`';
 $root = new PDO('mysql:unix_socket=/run/mysqld/mysqld.sock;charset=utf8mb4', 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $root->exec('USE '.$quotedDatabase);
+// Existing installations already have the table: extend the ENUM exactly once.
+$state=$root->query("SHOW COLUMNS FROM dm_remote_project_job LIKE 'state'")->fetch(PDO::FETCH_ASSOC);
+if(!is_array($state)||!is_string($state['Type']??null))
+    throw new RuntimeException('Remote project job state schema unavailable');
+if(!str_contains($state['Type'],"'cancelled'"))
+    $root->exec("ALTER TABLE dm_remote_project_job MODIFY COLUMN state ENUM('preparing','queued','claimed','succeeded','failed','expired','cancelled') NOT NULL DEFAULT 'queued'");
+
 \Cowprod\DevMcp\Project\MultiDeploymentMigration::apply($root);
 $writerTables = ['dm_remote_project','dm_remote_project_job'];
 if (!$capabilitiesActive) $writerTables[] = 'dm_machine_capability';
