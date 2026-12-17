@@ -9,6 +9,9 @@ require_once __DIR__.'/MacSigningTeams.php';
 final class MacIosRuntime
 {
     private static ?\Closure $heartbeat=null;
+    private static ?string $buildTempDir=null;
+    private const DEFAULT_BUILD_VOLUME='/Volumes/SSD1TO';
+    private const MIN_FREE_BUILD_BYTES=21474836480;
     public static function capabilities(): array
     {
         $developer = trim(self::capture(['/usr/bin/xcode-select','-p'],[0,2]));
@@ -18,10 +21,47 @@ final class MacIosRuntime
         return ['build_kinds'=>['project','workspace','cordova'],'platform'=>'macos','architecture'=>php_uname('m'),'developer_directory'=>$developer,
             'full_xcode'=>$full,'xcode_version'=>$full?trim(self::capture(['/usr/bin/xcodebuild','-version'])):null,
             'sdks'=>$full?trim(self::capture(['/usr/bin/xcodebuild','-showsdks'])):null,
+            'build_storage'=>self::storageStatus(),
             'signing_identities'=>$identities,
             'signing_teams'=>$teams,'signing_teams_checked_at_utc'=>gmdate('Y-m-d\TH:i:s\Z'),
             'signing_guidance'=>'Use signing_teams[].id for team_id. Never infer a Team ID from the certificate common name. A signing identity does not guarantee provisioning/export permission.',
             'setup_required'=>$full?[]:['Install full Xcode, select it with xcode-select, and complete its first launch']];
+    }
+
+    /** Read-only external-volume preflight; never accepts a path under the internal disk. */
+    public static function storageStatus(): array
+    {
+        $configured=getenv('DEVMCP_IOS_BUILD_VOLUME');
+        $volume=$configured===false||$configured===''?self::DEFAULT_BUILD_VOLUME:$configured;
+        $valid=is_string($volume)&&preg_match('~^/Volumes/[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}$~D',$volume)===1;
+        $stat=$valid&&!is_link($volume)&&is_dir($volume)&&realpath($volume)===$volume?@stat($volume):false;
+        $parent=@stat('/Volumes');
+        $mounted=$stat!==false&&$parent!==false&&$stat['dev']!==$parent['dev'];
+        $free=$mounted?@disk_free_space($volume):false;
+        $writable=$mounted&&is_writable($volume);
+        $ready=$writable&&is_int($free)&&$free>=self::MIN_FREE_BUILD_BYTES;
+        return ['volume'=>$volume,'mounted'=>$mounted,'writable'=>$writable,'free_bytes'=>$free===false?null:(int)$free,
+            'minimum_free_bytes'=>self::MIN_FREE_BUILD_BYTES,'ready'=>$ready,
+            'policy'=>'External volume required; never fall back to the internal disk'];
+    }
+
+    private static function externalBuildParent(string $workspace): string
+    {
+        $status=self::storageStatus();$volume=$status['volume'];
+        if(!$status['mounted'])throw new RuntimeException('External iOS build volume not mounted: '.$volume);
+        if(!$status['writable'])throw new RuntimeException('External iOS build volume is not writable: '.$volume);
+        if(!$status['ready'])throw new RuntimeException('External iOS build volume has less than 20 GiB available: '.$volume);
+        $directory=$volume.'/devmcp';
+        $project=basename($workspace).'-'.substr(hash('sha256',$workspace),0,12);
+        foreach([$directory,$directory.'/ios-builds',$directory.'/ios-builds/'.$project] as $path){
+            if(is_link($path)||file_exists($path)&&!is_dir($path))throw new RuntimeException('Unsafe external iOS build directory');
+            if(!is_dir($path)&&!mkdir($path,0700))throw new RuntimeException('Cannot create external iOS build directory');
+            $stat=@stat($path);$mount=@stat($volume);
+            if(realpath($path)!==$path||!is_writable($path)||$stat===false||$mount===false
+                ||$stat['dev']!==$mount['dev']||fileowner($path)!==posix_geteuid())
+                throw new RuntimeException('External iOS build directory has unsafe ownership or mount');
+        }
+        return $directory.'/ios-builds/'.$project;
     }
 
     public static function build(string $workspace, array $job, ?callable $heartbeat=null, ?array $tools=null): array
@@ -31,7 +71,8 @@ final class MacIosRuntime
         self::arguments($args);
         $revision=$job['package']['revision'];
         $source=$workspace.'/releases/'.$revision;
-        $id=$job['id'];$parent=MobileBuildRetention::parent($workspace,'ios',$id);$output=$parent.'/'.$id;
+        $id=$job['id'];$externalParent=self::externalBuildParent($workspace);
+        $parent=MobileBuildRetention::parent($workspace,'ios',$id,$externalParent);$output=$parent.'/'.$id;
         $lock=fopen($workspace.'/ios-builds/.build.lock','c+b');
         if(!is_resource($lock)||!flock($lock,LOCK_EX|LOCK_NB))throw new RuntimeException('An iOS build is already running for this project');
         try {
@@ -46,14 +87,18 @@ final class MacIosRuntime
                 $config=self::configuration(json_decode(file_get_contents($configFile),true,16,JSON_THROW_ON_ERROR));
             } catch (\Throwable $error) {
                 // Preserve the existing retention/logging contract for invalid project sources.
-                MobileBuildRetention::begin($workspace,'ios',$id,$tools['build_start']??null);
+                MobileBuildRetention::begin($workspace,'ios',$id,$tools['build_start']??null,$externalParent);
                 throw $error;
             }
             $caps=self::capabilities();
             if(!$caps['full_xcode'])throw new RuntimeException('Full Xcode is required; install it and complete first launch');
             $team = $args['target'] === 'device' ? MacSigningTeams::requireTeam($args['team_id'] ?? $config['team_id'], $caps['signing_teams']) : null;
-            MobileBuildRetention::begin($workspace,'ios',$id,$tools['build_start']??null);
-            $environment=null;
+            MobileBuildRetention::begin($workspace,'ios',$id,$tools['build_start']??null,$externalParent);
+            $temporary=$output.'/tmp';
+            if(!mkdir($temporary,0700))throw new RuntimeException('External iOS temporary directory unavailable');
+            self::$buildTempDir=$temporary;
+            $environment=getenv()?:[];
+            $environment['TMPDIR']=$temporary.'/';
             $run=static function(array $argv,?string $cwd=null)use(&$environment,&$source,$log):void{self::command($argv,$cwd??$source,$log,$environment);};
             if($config['kind']==='cordova'){
                 require_once __DIR__.'/MacCordovaIos.php';
@@ -64,6 +109,8 @@ final class MacIosRuntime
                 }
                 MacCordovaIos::assertBackend($config,$tools,$revision);
                 $environment=MacCordovaIos::environment($tools);
+                $environment['TMPDIR']=$temporary.'/';
+                $environment['npm_config_cache']=$parent.'/npm-cache';
                 $prepared=MacCordovaIos::prepare($source,$config,$output,$tools,$environment,$run);
                 $source=$prepared['root'];$container=$prepared['container'];
             }else{
@@ -73,7 +120,7 @@ final class MacIosRuntime
             $target=$args['target'];
             $common=['/usr/bin/xcodebuild',$config['kind']==='project'?'-project':'-workspace',$container,
                 '-scheme',$config['scheme'],'-configuration',$config['configuration'],'-derivedDataPath',$output.'/DerivedData',
-                '-clonedSourcePackagesDirPath',$workspace.'/ios-builds/SourcePackages'];
+                '-clonedSourcePackagesDirPath',$parent.'/SourcePackages'];
             if($target==='simulator') {
                 $run([...$common,'-destination','generic/platform=iOS Simulator','CODE_SIGNING_ALLOWED=NO','build']);
                 $apps=glob($output.'/DerivedData/Build/Products/'.$config['configuration'].'-iphonesimulator/*.app')?:[];
@@ -110,7 +157,7 @@ final class MacIosRuntime
         } catch(\Throwable $error) {
             if(isset($log)&&is_file($log))file_put_contents($log,"\n[devMcp] FAILED: ".$error->getMessage()."\n",FILE_APPEND);
             throw new RuntimeException($error->getMessage().(isset($log)?"\n".self::tail($log):''),previous:$error);
-        } finally {self::$heartbeat=null;flock($lock,LOCK_UN);fclose($lock);}
+        } finally {self::$heartbeat=null;self::$buildTempDir=null;flock($lock,LOCK_UN);fclose($lock);}
     }
 
     public static function arguments(array $args): void
@@ -172,7 +219,7 @@ final class MacIosRuntime
             usleep(200000);clearstatcache(true,$log);
         }while(true);
         proc_close($p);
-        if(in_array('-exportArchive',$argv,true))MobileBuildRetention::retainDistributionLogs($log);
+        if(in_array('-exportArchive',$argv,true))MobileBuildRetention::retainDistributionLogs($log,self::$buildTempDir);
         if($status['exitcode']!==0)throw new RuntimeException('iOS build command failed ('.$status['exitcode'].'): '.$argv[0]);
     }
 }
