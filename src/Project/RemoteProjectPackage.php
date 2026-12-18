@@ -13,8 +13,6 @@ final class RemoteProjectPackage
     public const MAX_BYTES = 4194304;
 
     public const MAC_SSD_ROOT = '/Volumes/SSD1TO/devmcp-projects';
-    // Leave room for JSON and the job envelope within a 16 MiB SQL packet.
-    public const SSD_MAX_BYTES = 10 * 1024 * 1024;
 
     public static function externalWorkspace(string $path): bool
     {
@@ -54,9 +52,16 @@ final class RemoteProjectPackage
     {
         self::projectId($package['project_id'] ?? '');
         if (preg_match('~^Cowprod/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$~D', $package['repository'] ?? '') !== 1
-            || preg_match('/^[a-f0-9]{40}$/D', $package['revision'] ?? '') !== 1
-            || !is_array($package['files'] ?? null) || !array_is_list($package['files'])
-            || count($package['files']) < 1 || count($package['files']) > 1000) {
+            || preg_match('/^[a-f0-9]{40}$/D', $package['revision'] ?? '') !== 1) {
+            throw new InvalidArgumentException('Invalid project identity');
+        }
+        if (isset($package['transport'])) {
+            if (!$external || $package['transport'] !== 'git' || isset($package['files']))
+                throw new InvalidArgumentException('Invalid Git transport for workspace');
+            return $package;
+        }
+        if (!is_array($package['files'] ?? null) || !array_is_list($package['files'])
+            || count($package['files']) < 1 || (!$external && count($package['files']) > 1000)) {
             throw new InvalidArgumentException('Invalid project snapshot');
         }
         $seen = [];
@@ -71,11 +76,11 @@ final class RemoteProjectPackage
             }
             $seen[$path] = true;
             $bytes += strlen($contents);
-            if ($bytes > ($external ? self::SSD_MAX_BYTES : self::MAX_BYTES)) {
+            if (!$external && $bytes > self::MAX_BYTES) {
                 throw new InvalidArgumentException('Project source snapshot exceeds the workspace byte limit');
             }
         }
-        if (strlen(json_encode($package, JSON_THROW_ON_ERROR)) > ($external ? 14 : 7) * 1024 * 1024) {
+        if (!$external && strlen(json_encode($package, JSON_THROW_ON_ERROR)) > 7 * 1024 * 1024) {
             throw new InvalidArgumentException('Encoded project snapshot exceeds the workspace transport limit');
         }
         return $package;

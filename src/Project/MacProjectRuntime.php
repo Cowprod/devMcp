@@ -61,6 +61,19 @@ final class MacProjectRuntime extends RemoteProjectRuntime
         return MacIosRuntime::build($workspace,$job,$policy['heartbeat']??null,$tools);
     }
 
+    protected static function stage(string $workspace, array $package): void
+    {
+        if (($package['transport'] ?? null) !== 'git') {
+            parent::stage($workspace, $package);
+            return;
+        }
+        if (!RemoteProjectPackage::externalWorkspace($workspace))
+            throw new RuntimeException('Direct Git delivery requires an external workspace');
+        static::directory($workspace.'/releases');
+        require_once __DIR__.'/MacGitRelease.php';
+        MacGitRelease::publish($workspace.'/releases', $package);
+    }
+
     protected static function owner(): int { return posix_geteuid(); }
     protected static function workspaceRoot(array $policy): string
     {

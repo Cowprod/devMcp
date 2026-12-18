@@ -72,6 +72,13 @@ final class RemoteProjectSource
         if ($allowBranchCommit && array_filter($branches, static fn(string $ref): bool => $ref !== '' && $ref !== 'refs/remotes/origin/HEAD') === []) {
             throw new RemoteProjectSourceException('SOURCE_COMMIT_NOT_ON_BRANCH', 'Build commits must belong to an existing branch of the registered repository; tag-only or unreachable commits are refused.');
         }
+        // A pinned Git request keeps the entire source tree out of SQL and the poll response.
+        if ($external) {
+            return RemoteProjectPackage::validate([
+                'project_id' => $project, 'repository' => $repository,
+                'revision' => $revision, 'transport' => 'git',
+            ], true);
+        }
         $tree = $this->git($checkout, ['ls-tree', '-r', '-z', $revision], false);
         $files = [];
         $bytes = 0;
@@ -82,14 +89,14 @@ final class RemoteProjectSource
             $path = RemoteProjectPackage::path($match[3]);
             $size = (int) $this->git($checkout, ['cat-file', '-s', $match[2]]);
             $bytes += $size;
-            if ($bytes > ($external ? RemoteProjectPackage::SSD_MAX_BYTES : RemoteProjectPackage::MAX_BYTES) || count($files) >= 1000) {
+            if ($bytes > RemoteProjectPackage::MAX_BYTES || count($files) >= 1000) {
                 throw new RemoteProjectSourceException('SOURCE_SNAPSHOT_TOO_LARGE', 'Project source snapshot exceeds the declared workspace byte or file count limit.');
             }
             $body = $this->git($checkout, ['cat-file', 'blob', $match[2]], false);
             $files[] = ['path' => $path, 'mode' => $match[1], 'object' => $match[2], 'base64' => base64_encode($body)];
         }
         return RemoteProjectPackage::validate(['project_id' => $project,
-            'repository' => $repository, 'revision' => $revision, 'files' => $files], $external);
+            'repository' => $repository, 'revision' => $revision, 'files' => $files]);
     }
 
     private function git(string $cwd, array $args, bool $trim = true, array $allowedExitCodes = [0]): string

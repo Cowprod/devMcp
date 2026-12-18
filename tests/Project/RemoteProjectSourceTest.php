@@ -39,6 +39,37 @@ final class RemoteProjectSourceTest extends TestCase
         foreach($it as $file){if($file->isDir()&&!$file->isLink())rmdir($file->getPathname());else unlink($file->getPathname());}rmdir($this->root);
     }
     private function source(): RemoteProjectSource { return new RemoteProjectSource($this->root.'/cache'); }
+    public function testExternalReleaseStreamsLargeFilesAndVerifiesReusedSources(): void
+    {
+        $work = $this->root.'/work';
+        $large = $work.'/large.bin';
+        file_put_contents($large, str_repeat('x', 18 * 1024 * 1024));
+        for ($i = 0; $i < 1001; ++$i)
+            touch($work.'/empty-'.$i);
+        $this->git(['add', '.']);
+        $this->git(['commit', '-qm', 'large tree']);
+        $this->git(['push', $this->root.'/remote.git', 'main']);
+        $package = $this->source()->snapshot('app', 'Cowprod/app', external: true);
+        self::assertSame('git', $package['transport']);
+        self::assertArrayNotHasKey('files', $package);
+        $release = $this->root.'/'.$package['revision'];
+        $previous = getenv('GIT_CONFIG_GLOBAL');
+        $config = $this->root.'/gitconfig';
+        $this->git(['config', '--file', $config, 'url.file://'.$this->root.'/remote.git.insteadOf', 'https://github.com/Cowprod/app.git']);
+        putenv('GIT_CONFIG_GLOBAL='.$config);
+        try {
+            \Cowprod\DevMcp\Project\MacGitRelease::publish($this->root, $package);
+            self::assertSame(hash_file('sha256', $large), hash_file('sha256', $release.'/large.bin'));
+            self::assertFileExists($release.'/empty-1000');
+            file_put_contents($release.'/config.xml', 'changed');
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('differs from approved Git blob');
+            \Cowprod\DevMcp\Project\MacGitRelease::publish($this->root, $package);
+        } finally {
+            putenv($previous === false ? 'GIT_CONFIG_GLOBAL' : 'GIT_CONFIG_GLOBAL='.$previous);
+        }
+    }
+
     public function testMobileBuildAcceptsExactFeatureCommitWithoutChangingDefaultSource(): void
     {
         $source=$this->source();$package=$source->snapshot('app','Cowprod/app',$this->feature,true);
