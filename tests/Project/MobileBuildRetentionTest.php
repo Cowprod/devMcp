@@ -9,14 +9,28 @@ final class MobileBuildRetentionTest extends TestCase
 {
     private string $root;
     protected function setUp():void{$this->root=realpath(sys_get_temp_dir()).'/devmcp-retention-'.bin2hex(random_bytes(6));mkdir($this->root,0700);}
-    protected function tearDown():void{$this->remove($this->root);}
+    private ?string $external = null;
+    protected function tearDown():void
+    {
+        if ($this->external !== null && is_dir($this->external))
+            $this->remove($this->external);
+        $this->remove($this->root);
+    }
+
+    private function externalDirectory(): string
+    {
+        if (!MacIosRuntime::storageStatus()['ready'])
+            self::markTestSkipped('Requires the configured external iOS build volume');
+        $method = new \ReflectionMethod(MacIosRuntime::class, 'externalBuildParent');
+        return $this->external = $method->invoke(null, $this->root);
+    }
     private function remove(string $path):void{
         if(is_link($path)||!is_dir($path)){unlink($path);return;}
         foreach(new \DirectoryIterator($path) as $item)if(!$item->isDot())$this->remove($item->getPathname());
         rmdir($path);
     }
     private function oldBuild(string $platform,string $id,bool $success):string{
-        $path=$this->root.'/'.$platform.'-builds/'.$id;mkdir($path,0700,true);
+        $path=($platform==='ios' && $this->external!==null ? $this->external : $this->root.'/'.$platform.'-builds').'/'.$id;mkdir($path,0700,true);
         file_put_contents($path.'/build.log',$success?'success':'failure');
         if($success)file_put_contents($path.'/result.json','{}');
         return $path;
@@ -24,10 +38,11 @@ final class MobileBuildRetentionTest extends TestCase
     private function job(string $id):array{return ['id'=>$id,'project_id'=>'demo','package'=>['revision'=>str_repeat('f',40)],'arguments'=>['target'=>'device','team_id'=>'FB3A74YU84']];}
     public function testNewIosAttemptRemovesBothOutcomesAndKeepsItsFailureUntilNextAttempt():void
     {
+        $parent = $this->externalDirectory();
         $success=$this->oldBuild('ios',str_repeat('a',32),true);$failure=$this->oldBuild('ios',str_repeat('b',32),false);
         $android=$this->oldBuild('android',str_repeat('c',32),true);
         mkdir($this->root.'/releases');file_put_contents($this->root.'/releases/source','preserved');
-        mkdir($this->root.'/ios-builds/SourcePackages');file_put_contents($this->root.'/ios-builds/SourcePackages/cache','old');
+        mkdir($parent.'/SourcePackages');file_put_contents($parent.'/SourcePackages/cache','old');
         mkdir($this->root.'/mobile-artifacts');file_put_contents($this->root.'/mobile-artifacts/releases.json',json_encode(['ios'=>['old'=>true],'ios_simulator'=>['old'=>true],'android'=>['keep'=>true]]));
         symlink($this->root.'/releases',$success.'/external-link');
         $calls=0;
@@ -35,26 +50,35 @@ final class MobileBuildRetentionTest extends TestCase
             $job=$this->job(str_repeat($letter,32));
             try{MacIosRuntime::build($this->root,$job,null,['build_start'=>static function()use(&$calls){++$calls;}]);self::fail('Missing config accepted');}
             catch(RuntimeException $error){self::assertStringContainsString('Missing .devmcp/ios.json',$error->getMessage());}
-            self::assertFileExists($this->root.'/ios-builds/'.$job['id'].'/build.log');
-            self::assertStringContainsString('FAILED: Missing',file_get_contents($this->root.'/ios-builds/'.$job['id'].'/build.log'));
+            self::assertFileExists($parent.'/'.$job['id'].'/build.log');
+            self::assertStringContainsString('FAILED: Missing',file_get_contents($parent.'/'.$job['id'].'/build.log'));
         }
         self::assertSame(2,$calls);self::assertDirectoryDoesNotExist($success);self::assertDirectoryDoesNotExist($failure);
-        self::assertDirectoryDoesNotExist($this->root.'/ios-builds/'.str_repeat('d',32));
-        self::assertDirectoryDoesNotExist($this->root.'/ios-builds/SourcePackages');
+        self::assertDirectoryDoesNotExist($parent.'/'.str_repeat('d',32));
+        self::assertDirectoryDoesNotExist($parent.'/SourcePackages');
         self::assertDirectoryExists($android);self::assertSame('preserved',file_get_contents($this->root.'/releases/source'));
         self::assertSame(['android'=>['keep'=>true]],json_decode(file_get_contents($this->root.'/mobile-artifacts/releases.json'),true));
     }
     public function testSameSuccessfulJobIsReusedAndConcurrentNewJobCannotCleanIt():void
     {
+        $parent = $this->externalDirectory();
         $id=str_repeat('a',32);$path=$this->oldBuild('ios',$id,true);
         file_put_contents($path.'/result.json','{"cached":true}');
         self::assertSame(['cached'=>true],MacIosRuntime::build($this->root,$this->job($id),null,['build_start'=>static function(){self::fail('Repeated success cleaned');}]));
-        $lock=fopen($this->root.'/ios-builds/.build.lock','c+b');flock($lock,LOCK_EX);
+        $lock=fopen($parent.'/.build.lock','c+b');flock($lock,LOCK_EX);
         try{MacIosRuntime::build($this->root,$this->job(str_repeat('b',32)));self::fail('Concurrent build accepted');}
         catch(RuntimeException $error){self::assertStringContainsString('already running',$error->getMessage());}
         finally{flock($lock,LOCK_UN);fclose($lock);}
         self::assertSame('success',file_get_contents($path.'/build.log'));
     }
+    public function testUnopenableLockIsNotReportedAsConcurrentBuild(): void
+    {
+        $parent = $this->externalDirectory();
+        mkdir($parent.'/.build.lock');
+        $this->expectExceptionMessage('Cannot open iOS build lock');
+        MacIosRuntime::build($this->root, $this->job(str_repeat('b', 32)));
+    }
+
     public function testAndroidFailureAlsoReplacesPreviousBuildWithoutRemovingIos():void
     {
         $old=$this->oldBuild('android',str_repeat('a',32),true);$ios=$this->oldBuild('ios',str_repeat('b',32),false);

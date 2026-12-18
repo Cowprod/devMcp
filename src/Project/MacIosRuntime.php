@@ -74,8 +74,15 @@ final class MacIosRuntime
         $source=$workspace.'/releases/'.$revision;
         $id=$job['id'];$externalParent=self::externalBuildParent($workspace);
         $parent=MobileBuildRetention::parent($workspace,'ios',$id,$externalParent);$output=$parent.'/'.$id;
-        $lock=fopen($workspace.'/ios-builds/.build.lock','c+b');
-        if(!is_resource($lock)||!flock($lock,LOCK_EX|LOCK_NB))throw new RuntimeException('An iOS build is already running for this project');
+        $lock = @fopen($parent.'/.build.lock', 'c+b');
+        if ($lock === false)
+            throw new RuntimeException('Cannot open iOS build lock on the external volume');
+        if (!flock($lock, LOCK_EX | LOCK_NB, $wouldBlock)) {
+            fclose($lock);
+            throw new RuntimeException($wouldBlock
+                ? 'An iOS build is already running for this project'
+                : 'Cannot acquire iOS build lock on the external volume');
+        }
         try {
             $resultFile=$output.'/result.json';
             if(is_link($output)||is_link($resultFile))throw new RuntimeException('Build result must not be a link');
