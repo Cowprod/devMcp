@@ -97,6 +97,30 @@ final class MobileBuildRetentionTest extends TestCase
         }
         self::assertFileExists($this->root.'/outside/keep');
     }
+    public function testDistributionLogsCrossVolumesAndKeepTheExport(): void
+    {
+        $parent = $this->externalDirectory();
+        $output = $parent.'/'.str_repeat('c', 32);
+        mkdir($output, 0700);
+        $source = $this->root.'/App.xcdistributionlogs';
+        mkdir($source.'/nested', 0700, true);
+        file_put_contents($source.'/nested/pipeline.log', 'diagnostic');
+        $log = $output.'/build.log';
+        file_put_contents($log, 'Created bundle at path "'.$source.'".');
+        MobileBuildRetention::retainDistributionLogs($log);
+        self::assertSame('diagnostic', file_get_contents($output.'/DistributionLogs/nested/pipeline.log'));
+        self::assertDirectoryDoesNotExist($source);
+    }
+
+    public function testMissingDiagnosticsOnlyAppendAWarning(): void
+    {
+        $log = $this->root.'/build.log';
+        file_put_contents($log, 'Created bundle at path "'.$this->root.'/missing.xcdistributionlogs".'."\n** EXPORT SUCCEEDED **");
+        MobileBuildRetention::retainDistributionLogs($log);
+        self::assertStringContainsString('EXPORT SUCCEEDED', file_get_contents($log));
+        self::assertStringContainsString('WARNING:', file_get_contents($log));
+    }
+
     public function testDistributionLogsMoveIntoTheCurrentBuildForTheNextCleanup():void
     {
         $output=$this->oldBuild('ios',str_repeat('a',32),false);
