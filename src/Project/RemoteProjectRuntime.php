@@ -40,10 +40,11 @@ class RemoteProjectRuntime
         if (!in_array($operation, ['create', 'sync', 'deploy', 'status', 'logs', 'list', 'read', 'stat', 'find', 'head', 'upload', 'stop', 'restart'], true)) {
             throw new RuntimeException('Unknown project operation');
         }
-        if (in_array($operation, ['create', 'sync', 'deploy'], true)) {
-            RemoteProjectPackage::validate($job['package'] ?? []);
-        }
+        $policy['requested_workspace'] = $instance ? ($job['workspace_path'] ?? '') : '';
         $root = static::workspaceRoot($policy);
+        if (in_array($operation, ['create', 'sync', 'deploy'], true)) {
+            $package = RemoteProjectPackage::validate($job['package'] ?? [], $root === RemoteProjectPackage::MAC_SSD_ROOT);
+        }
         static::directory($root);
         $lock = fopen($root . '/.projects.lock', 'c+b');
         if (!is_resource($lock) || !flock($lock, LOCK_EX | LOCK_NB)) {
@@ -94,7 +95,6 @@ class RemoteProjectRuntime
                 }
             }
             if (in_array($operation, ['create', 'sync', 'deploy'], true)) {
-                $package = RemoteProjectPackage::validate($job['package'] ?? []);
                 if ($package['project_id'] !== $project || $package['repository'] !== $meta['repository']) {
                     throw new RuntimeException('Project repository cannot be changed by deployment');
                 }

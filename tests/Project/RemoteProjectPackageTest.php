@@ -16,6 +16,22 @@ final class RemoteProjectPackageTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         RemoteProjectPackage::workspacePath('demo','windows',str_repeat('a',32));
     }
+    public function testExternalWorkspaceRequiresDirectChildAndSupportsLargeCordovaSnapshot(): void
+    {
+        $root = '/Volumes/SSD1TO/devmcp-projects';
+        self::assertTrue(RemoteProjectPackage::externalWorkspace($root.'/trackme-mobile'));
+        foreach (['/../demo', '/nested/demo', '//demo', '/demo/', '/.git'] as $suffix) {
+            self::assertFalse(RemoteProjectPackage::externalWorkspace($root.$suffix));
+        }
+        $package = $this->package();
+        $body = str_repeat('a', 8561260);
+        $package['files'][0]['base64'] = base64_encode($body);
+        $package['files'][0]['object'] = sha1("blob ".strlen($body)."\0".$body);
+        self::assertSame($package, RemoteProjectPackage::validate($package, true));
+        $this->expectException(InvalidArgumentException::class);
+        RemoteProjectPackage::validate($package);
+    }
+
     private function package(): array
     {
         $body='hello';

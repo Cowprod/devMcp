@@ -29,7 +29,7 @@ try {
             // Keep the responsible app alive while macOS presents Local Network consent.
             if($attempt<14)sleep(2);
         }
-        if(!is_string($body)||$status!==200||strlen($body)>8388608)throw new RuntimeException('Central request failed (HTTP '.(int)$status.'; curl_errno='.(int)$errno.')');
+        if(!is_string($body)||$status!==200||strlen($body)>16*1024*1024)throw new RuntimeException('Central request failed (HTTP '.(int)$status.'; curl_errno='.(int)$errno.')');
         $reply=json_decode($body,true,32,JSON_THROW_ON_ERROR);
         if(!is_array($reply)||($reply['protocol_version']??null)!==1)throw new RuntimeException('Invalid central reply');
         return $reply;
@@ -83,7 +83,7 @@ try {
             if(in_array($job['operation'],['ios_build','android_build'],true)){
                 $data=\Cowprod\DevMcp\Project\MacIosArtifactUpload::publish($data,$job,$post,$config['central_url']);
                 require_once dirname(__DIR__).'/src/Project/MobileReleaseIndex.php';
-                \Cowprod\DevMcp\Project\MobileReleaseIndex::record(\Cowprod\DevMcp\Project\RemoteProjectPackage::workspacePath($job['project_id'],'macos',$config['machine_id']),$data);
+                \Cowprod\DevMcp\Project\MobileReleaseIndex::record($job['workspace_path'] ?? \Cowprod\DevMcp\Project\RemoteProjectPackage::workspacePath($job['project_id'],'macos',$config['machine_id']),$data);
             }
             $result=['ok'=>true,'data'=>$data];
         }

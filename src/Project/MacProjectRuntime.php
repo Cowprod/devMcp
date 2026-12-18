@@ -35,6 +35,7 @@ final class MacProjectRuntime extends RemoteProjectRuntime
             ||!preg_match('/^[a-f0-9]{32}$/D',$job['id']??''))throw new RuntimeException('Invalid iOS agent identity');
         require_once __DIR__.'/MacIosRuntime.php';
         $project=RemoteProjectPackage::projectId($job['project_id']??'');
+        $policy['requested_workspace'] = $job['workspace_path'] ?? '';
         $root=static::workspaceRoot($policy);$workspace=$root.'/'.$project;
         if(isset($job['workspace_path'])){
             if(!is_string($job['workspace_path'])||$job['workspace_path']!==$root.'/'.basename($job['workspace_path'])||dirname($job['workspace_path'])!==$root||!preg_match('/^[a-z0-9][a-z0-9-]{0,47}$/D',basename($job['workspace_path']))||!preg_match('/^[a-f0-9]{32}$/D',$job['deployment_id']??''))throw new RuntimeException('Invalid mobile build deployment workspace');
@@ -45,7 +46,7 @@ final class MacProjectRuntime extends RemoteProjectRuntime
         if(isset($job['deployment_id'],$meta['deployment_id'])&&$job['deployment_id']!==$meta['deployment_id'])throw new RuntimeException('Mobile workspace belongs to another deployment');
         if(($meta['project_id']??null)!==$project)throw new RuntimeException('iOS project identity mismatch');
         if($job['operation']==='ios_capabilities')return MacIosRuntime::capabilities();
-        $package=RemoteProjectPackage::validate($job['package']??[]);
+        $package=RemoteProjectPackage::validate($job['package']??[], $root === RemoteProjectPackage::MAC_SSD_ROOT);
         if($package['project_id']!==$project||$package['repository']!==$meta['repository'])throw new RuntimeException('iOS build source repository mismatch');
         if($job['operation']==='ios_build'&&isset($policy['heartbeat'])&&is_callable($policy['heartbeat']))
             ($policy['heartbeat'])(['stage'=>'staging-source','pid'=>null,'elapsed_seconds'=>0,'log_bytes'=>0,'log_tail'=>'']);
@@ -64,6 +65,17 @@ final class MacProjectRuntime extends RemoteProjectRuntime
     protected static function workspaceRoot(array $policy): string
     {
         if (PHP_OS_FAMILY !== 'Darwin' || posix_geteuid() === 0) throw new RuntimeException('A macOS user session is required');
+        if (RemoteProjectPackage::externalWorkspace($policy['requested_workspace'] ?? '')) {
+            $root = RemoteProjectPackage::MAC_SSD_ROOT;
+            $volume = dirname($root);
+            if (realpath($volume) !== $volume || stat($volume)['dev'] === stat('/Volumes')['dev']
+                || realpath($root) !== $root || stat($root)['dev'] !== stat($volume)['dev']
+                || !is_writable($root)) {
+                throw new RuntimeException('Mount SSD1TO and prepare its private devmcp-projects directory');
+            }
+            static::directory($root);
+            return $root;
+        }
         return dirname(RemoteProjectPackage::workspacePath('placeholder', 'macos', $policy['machine_id'] ?? ''));
     }
     private static function agents(): string

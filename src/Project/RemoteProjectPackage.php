@@ -12,6 +12,16 @@ final class RemoteProjectPackage
     public const ROOT = '/srv/devmcp-projects';
     public const MAX_BYTES = 4194304;
 
+    public const MAC_SSD_ROOT = '/Volumes/SSD1TO/devmcp-projects';
+    // Leave room for JSON and the job envelope within a 16 MiB SQL packet.
+    public const SSD_MAX_BYTES = 10 * 1024 * 1024;
+
+    public static function externalWorkspace(string $path): bool
+    {
+        return $path === self::MAC_SSD_ROOT.'/'.basename($path)
+            && preg_match('/^[a-z0-9][a-z0-9-]{0,47}$/D', basename($path)) === 1;
+    }
+
     public static function projectId(string $id): string
     {
         if (preg_match('/^[a-z0-9][a-z0-9-]{0,47}$/D', $id) !== 1) {
@@ -40,7 +50,7 @@ final class RemoteProjectPackage
         return $path;
     }
 
-    public static function validate(array $package): array
+    public static function validate(array $package, bool $external = false): array
     {
         self::projectId($package['project_id'] ?? '');
         if (preg_match('~^Cowprod/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$~D', $package['repository'] ?? '') !== 1
@@ -61,12 +71,12 @@ final class RemoteProjectPackage
             }
             $seen[$path] = true;
             $bytes += strlen($contents);
-            if ($bytes > self::MAX_BYTES) {
-                throw new InvalidArgumentException('Project source snapshot exceeds 4 MiB');
+            if ($bytes > ($external ? self::SSD_MAX_BYTES : self::MAX_BYTES)) {
+                throw new InvalidArgumentException('Project source snapshot exceeds the workspace byte limit');
             }
         }
-        if (strlen(json_encode($package, JSON_THROW_ON_ERROR)) > 7340032) {
-            throw new InvalidArgumentException('Encoded project snapshot exceeds 7 MiB');
+        if (strlen(json_encode($package, JSON_THROW_ON_ERROR)) > ($external ? 14 : 7) * 1024 * 1024) {
+            throw new InvalidArgumentException('Encoded project snapshot exceeds the workspace transport limit');
         }
         return $package;
     }

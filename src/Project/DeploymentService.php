@@ -127,7 +127,9 @@ final class DeploymentService
         if($row===false)return false;
         try{
             $request=json_decode($row['request_json'],true,32,JSON_THROW_ON_ERROR);
-            $request['package']=(new RemoteProjectSource($this->sourceRoot))->snapshot($row['project_id'],$request['source']['repository'],$request['source']['revision']);unset($request['source']);
+            $request['package']=(new RemoteProjectSource($this->sourceRoot))->snapshot($row['project_id'],$request['source']['repository'],$request['source']['revision'],
+                external: RemoteProjectPackage::externalWorkspace($request['workspace_path']));
+            unset($request['source']);
             $this->modifierPreparation("request_json=?,state='queued'",[json_encode($request,JSON_THROW_ON_ERROR)],
                 "id=? AND state='preparing' AND expires_at>UTC_TIMESTAMP(6)",[$row['id']]);
         } catch (\Throwable $e) {
@@ -171,6 +173,8 @@ final class DeploymentService
     }
     private static function workspace(string $path,string $canonical): void
     {
+        if (str_starts_with($canonical, '/Users/Shared/devmcp-projects-') && RemoteProjectPackage::externalWorkspace($path))
+            return;
         if($path!==dirname($canonical).'/'.basename($path)||dirname($path)!==dirname($canonical)||!preg_match('/^[a-z0-9][a-z0-9-]{0,47}$/D',basename($path)))throw new InvalidArgumentException('Workspace must be a direct project directory under this agent approved hosting root');
     }
     private function audit(string $event,string $id): void

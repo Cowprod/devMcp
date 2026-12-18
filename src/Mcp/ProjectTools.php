@@ -532,13 +532,15 @@ final class ProjectTools
         try {
             $job = $this->remoteTools->createRemoteWorkspace($project_id);
         } catch (\Throwable $error) {
+            $failure = $error instanceof \Mcp\Exception\ToolCallException
+                ? json_decode($error->getMessage(), true) : null;
             // The remote deployment binding may already be durable. Report it
             // explicitly; a later call reuses this binding rather than duplicating it.
             return ['project' => $record, 'state' => 'partial_failure',
                 'workspace_created' => false, 'actions_authorized' => false,
                 'failure' => ['stage' => 'remote_workspace_enqueue',
                     'code' => $error instanceof LocalWorkspaceProvisioningException
-                        ? $error->reason : 'remote_workspace_enqueue_failed'],
+                        ? $error->reason : ($failure['code'] ?? 'remote_workspace_enqueue_failed')],
                 'recovery_action' => 'project.provision'];
         }
         return ['project' => $record, 'job' => $job, 'state' => 'provisioning',

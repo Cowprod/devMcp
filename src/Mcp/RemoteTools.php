@@ -86,7 +86,9 @@ final class RemoteTools
         if($operation==='android_build'&&$record['os_family']!=='macos')throw new InvalidArgumentException('Managed Cordova Android builds currently require a macOS agent');
         $q->assertOperationAllowed($record,$operation);
         $this->action($project, $action);
-        if(($record['config_json']??null)!==null&&in_array($operation,['create','sync','deploy'],true))self::reject('INSTANCE_ACTION_REQUIRED','Use deployment_action_start for an instance with deployment-specific configuration.',['deployment_id'=>$record['deployment_id']]);
+        $initialCreate = $operation === 'create' && !(bool)$record['ready'];
+        if (($record['config_json'] ?? null) !== null && !$initialCreate && in_array($operation, ['create','sync','deploy'], true))
+            self::reject('INSTANCE_ACTION_REQUIRED','Use deployment_action_start for an instance with deployment-specific configuration.',['deployment_id'=>$record['deployment_id']]);
         if ((int) $record['ready'] !== 1 && $operation !== 'create') {
             throw new RuntimeException('Wait for the workspace creation job before using this project');
         }
@@ -125,7 +127,8 @@ final class RemoteTools
             }
             try {
                 $details['package'] = (new \Cowprod\DevMcp\Project\RemoteProjectSource($this->sourceRoot))
-                    ->snapshot($project, $record['repository'], $commit, in_array($operation, ['ios_build', 'android_build'], true));
+                    ->snapshot($project, $record['repository'], $commit, in_array($operation, ['ios_build', 'android_build'], true),
+                        external: \Cowprod\DevMcp\Project\RemoteProjectPackage::externalWorkspace($record['workspace_path']));
             } catch (\Cowprod\DevMcp\Project\RemoteProjectSourceException $error) {
                 error_log('devmcp-source-preparation: ' . $error->errorCode . ' project=' . $project . ' operation=' . $operation);
                 self::reject($error->errorCode, $error->getMessage(), ['job_created'=>false]);
