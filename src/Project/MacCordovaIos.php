@@ -11,7 +11,12 @@ final class MacCordovaIos
         $node=$tools['node']??'';
         if(!is_string($node)||!str_starts_with($node,'/')||!is_executable($node))throw new RuntimeException('Configured Node runtime is unavailable for Cordova');
         $environment=getenv();
-        $environment['PATH']=implode(':',array_unique(array_filter([dirname($node),'/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin','/usr/sbin','/sbin',getenv('PATH')?:''])));
+        // launchd does not source the Rustup shell profile. Keep Node first.
+        $home = $environment['HOME'] ?? '';
+        $cargo = $environment['CARGO_HOME'] ?? ($home !== '' ? $home.'/.cargo' : '');
+        $rustBin = str_starts_with($cargo, '/') && !str_contains($cargo, ':')
+            && is_executable($cargo.'/bin/rustc') ? $cargo.'/bin' : null;
+        $environment['PATH']=implode(':',array_unique(array_filter([dirname($node),$rustBin,'/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin','/usr/sbin','/sbin',getenv('PATH')?:''])));
         if(isset($tools['backend_url']))$environment['DEVMCP_BACKEND_URL']=$tools['backend_url'];
         // CocoaPods/Ruby require a UTF-8 locale even when launchd provides no locale.
         // Keep the change scoped to the Cordova build subprocess environment.

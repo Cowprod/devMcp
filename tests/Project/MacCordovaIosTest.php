@@ -31,6 +31,28 @@ final class MacCordovaIosTest extends TestCase
             $beforeLc===false?putenv('LC_ALL'):putenv('LC_ALL='.$beforeLc);
         }
     }
+    public function testLaunchdBuildFindsRustupWithoutShellProfile(): void
+    {
+        $before = getenv();
+        putenv('HOME='.$this->root);
+        putenv('CARGO_HOME');
+        putenv('PATH=/usr/bin:/bin');
+        try {
+            foreach (['.cargo', 'custom'] as $name) {
+                if ($name === 'custom') putenv('CARGO_HOME='.$this->root.'/custom');
+                $bin = $this->root.'/'.$name.'/bin';
+                mkdir($bin, 0700, true);
+                symlink(PHP_BINARY, $bin.'/rustc');
+                $env = MacCordovaIos::environment(['node'=>PHP_BINARY]);
+                self::assertSame($bin, explode(':', $env['PATH'])[1]);
+                self::assertSame('/usr/bin:/bin', getenv('PATH'));
+            }
+        } finally {
+            foreach (['HOME','CARGO_HOME','PATH'] as $key)
+                putenv(isset($before[$key]) ? $key.'='.$before[$key] : $key);
+        }
+    }
+
     public function testAcceptsRootAndNestedCordovaProjectsWithExplicitScripts():void
     {
         foreach(['.','app'] as $path){$config=MacIosRuntime::configuration(['kind'=>'cordova','path'=>$path,'scheme'=>'App','configuration'=>'Release','verify_script'=>'verify:ios']);self::assertSame($path,$config['path']);}
