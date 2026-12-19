@@ -60,6 +60,18 @@ try {
         $count=(new \Cowprod\DevMcp\Project\IosArtifactStore())->discardPrevious($machineId,$job['project_id'],$job['operation']==='android_build'?'android':'ios',$payload['job_id']);
         echo json_encode(['protocol_version'=>1,'ok'=>true,'removed'=>$count],JSON_THROW_ON_ERROR);exit;
     }
+    if($iosUpload){
+        (new AgentAuthenticator($db))->authenticate($machineId,$matches[1]);
+        $query=$db->prepare("SELECT j.project_id,j.operation,j.request_json FROM dm_remote_project_job j JOIN dm_machine m ON m.id=j.machine_id JOIN dm_remote_project p ON p.deployment_id=j.deployment_id AND p.project_id=j.project_id WHERE j.id=? AND j.machine_id=? AND j.state='claimed' AND j.operation IN ('ios_build','android_build') AND m.os_family='macos' AND p.machine_id=j.machine_id");
+        $query->execute([$payload['job_id'],$machineId]);$job=$query->fetch(PDO::FETCH_ASSOC);
+        if(!is_array($job))throw new RuntimeException('Unknown mobile build job');
+        $request=json_decode($job['request_json'],true,32,JSON_THROW_ON_ERROR);
+        $target=$payload['artifact']['target']??null;
+        if(($payload['artifact']['revision']??null)!==($request['package']['revision']??null)
+            ||($job['operation']==='android_build'?$target!=='android':!in_array($target,['device','simulator'],true)))throw new RuntimeException('Artifact does not match the claimed build');
+        $project=$job['project_id'];
+        $upload=(new \Cowprod\DevMcp\Project\IosArtifactStore())->receive($machineId,$project,$payload);
+    }
     if($iosHeartbeat){
         (new AgentAuthenticator($db))->authenticate($machineId,$matches[1]);
         $progress=$payload['result'];
@@ -72,6 +84,8 @@ try {
                 throw new RuntimeException('Invalid mobile progress counter');
         if(isset($progress['log_tail'])&&(!is_string($progress['log_tail'])||strlen($progress['log_tail'])>2048||preg_match('//u',$progress['log_tail'])!==1))
             throw new RuntimeException('Invalid mobile log tail');
+    }
+    if ($iosHeartbeat || $iosUpload) {
         $db->beginTransaction();
         try{
             $select=$db->prepare("SELECT claimed_at,result_json FROM dm_remote_project_job WHERE id=? AND machine_id=? AND state='claimed' AND operation IN ('ios_build','android_build') FOR UPDATE");
@@ -81,29 +95,28 @@ try {
             $old=$previous['result_json']===null?[]:json_decode($previous['result_json'],true,16,JSON_THROW_ON_ERROR);
             $previousProgress=is_array($old['progress']??null)?$old['progress']:[];
             $started=$previousProgress['started_at']??$previous['claimed_at'];
-            $snapshot=['started_at'=>$started,'stage'=>$progress['stage']??($previousProgress['stage']??'running'),
-                'pid'=>$progress['pid']??null,'elapsed_seconds'=>$progress['elapsed_seconds']??null,
-                'log_bytes'=>$progress['log_bytes']??null,
-                'log_tail'=>$progress['log_tail']??($previousProgress['log_tail']??'')];
+            if ($iosUpload) {
+                // Use acknowledged bytes, never the offset claimed by the client.
+                $received = $upload['offset'];
+                $total = $payload['artifact']['size'];
+                $snapshot = ['started_at'=>$started,
+                    'stage'=>$upload['complete'] ? 'artifact-published' : 'uploading-artifact',
+                    'bytes_received'=>$received, 'bytes_total'=>$total,
+                    'percent'=>intdiv(100 * $received, $total),
+                    'log_tail'=>sprintf('Artifact %d / %d bytes', $received, $total)];
+            } else {
+                $snapshot=['started_at'=>$started,'stage'=>$progress['stage']??($previousProgress['stage']??'running'),
+                    'pid'=>$progress['pid']??null,'elapsed_seconds'=>$progress['elapsed_seconds']??null,
+                    'log_bytes'=>$progress['log_bytes']??null,
+                    'log_tail'=>$progress['log_tail']??($previousProgress['log_tail']??'')];
+            }
             $update=$db->prepare("UPDATE dm_remote_project_job SET claimed_at=UTC_TIMESTAMP(6),expires_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE),result_json=? WHERE id=? AND machine_id=? AND state='claimed'");
             $update->execute([json_encode(['progress'=>$snapshot]+$old,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),$payload['job_id'],$machineId]);
             if($update->rowCount()!==1)throw new RuntimeException('Mobile build heartbeat was not saved');
             $db->commit();
         }catch(Throwable $error){if($db->inTransaction())$db->rollBack();throw $error;}
-        echo '{"protocol_version":1,"ok":true}';exit;
-    }
-    if($iosUpload){
-        (new AgentAuthenticator($db))->authenticate($machineId,$matches[1]);
-        $query=$db->prepare("SELECT j.project_id,j.operation,j.request_json FROM dm_remote_project_job j JOIN dm_machine m ON m.id=j.machine_id JOIN dm_remote_project p ON p.deployment_id=j.deployment_id AND p.project_id=j.project_id WHERE j.id=? AND j.machine_id=? AND j.state='claimed' AND j.operation IN ('ios_build','android_build') AND m.os_family='macos' AND p.machine_id=j.machine_id");
-        $query->execute([$payload['job_id'],$machineId]);$job=$query->fetch(PDO::FETCH_ASSOC);
-        if(!is_array($job))throw new RuntimeException('Unknown mobile build job');
-        $request=json_decode($job['request_json'],true,32,JSON_THROW_ON_ERROR);
-        $target=$payload['artifact']['target']??null;
-        if(($payload['artifact']['revision']??null)!==($request['package']['revision']??null)
-            ||($job['operation']==='android_build'?$target!=='android':!in_array($target,['device','simulator'],true)))throw new RuntimeException('Artifact does not match the claimed build');
-        $project=$job['project_id'];
-        $upload=(new \Cowprod\DevMcp\Project\IosArtifactStore())->receive($machineId,$project,$payload);
-        echo json_encode(['protocol_version'=>1,'ok'=>true,'upload'=>$upload],JSON_THROW_ON_ERROR);exit;
+        echo json_encode(['protocol_version'=>1,'ok'=>true] + ($iosUpload ? ['upload'=>$upload] : []), JSON_THROW_ON_ERROR);
+        exit;
     }
     if ($projectQueue) {
         (new \Cowprod\DevMcp\Project\RemoteProjectQueue($db, catalogueConfig: $config))->finish($machineId, $payload['job_id'], $payload['result']);
@@ -131,5 +144,18 @@ try {
 } catch (Throwable $error) {
     error_log('devmcp-job-result: ' . get_class($error) . ': ' . substr($error->getMessage(), 0, 150));
     http_response_code(400);
-    echo '{"error":"invalid_job_result"}';
+    $reason = 'invalid_job_result';
+    if (($iosUpload ?? false) && isset($job) && is_array($job)) {
+        $reason = match ($error->getMessage()) {
+            'Artifact SHA-256 mismatch' => 'artifact_checksum_mismatch',
+            'Repeated artifact chunk differs', 'Artifact upload differs from existing job',
+            'Artifact chunks must be contiguous' => 'artifact_conflict',
+            'Invalid artifact chunk','Invalid artifact values','Artifact does not match the claimed build' => 'artifact_invalid',
+            'Mobile build lease lost' => 'artifact_lease_lost',
+            'Artifact write incomplete','Cannot publish artifact','Artifact file unavailable',
+            'iOS artifact storage is not installed' => 'artifact_storage_failed',
+            default => 'artifact_delivery_failed',
+        };
+    }
+    echo json_encode(['error'=>$reason]);
 }

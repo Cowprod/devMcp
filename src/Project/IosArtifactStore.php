@@ -23,7 +23,7 @@ final class IosArtifactStore
             ||!preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/D',$meta['version']??'')
             ||!is_string($meta['title']??null)||strlen($meta['title'])>255)throw new RuntimeException('Invalid artifact values');
         $data=is_string($payload['data']??null)?base64_decode($payload['data'],true):false;
-        if(!is_int($offset)||$offset<0||!is_string($data)||strlen($data)<1||strlen($data)>32768||$offset+strlen($data)>$meta['size'])throw new RuntimeException('Invalid artifact chunk');
+        if(!is_int($offset)||$offset<0||!is_string($data)||strlen($data)<1||strlen($data)>49152||$offset+strlen($data)>$meta['size'])throw new RuntimeException('Invalid artifact chunk');
         if(!is_dir($this->root)||is_link($this->root))throw new RuntimeException('iOS artifact storage is not installed');
         $lock=fopen($this->root.'/'.$id.'.lock','c+b');
         if(!is_resource($lock)||!flock($lock,LOCK_EX))throw new RuntimeException('Artifact upload lock unavailable');

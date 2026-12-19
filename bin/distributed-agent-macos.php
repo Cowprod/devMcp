@@ -18,16 +18,35 @@ try {
     $revision=trim(file_get_contents(dirname(__DIR__).'/revision'));
     if(!preg_match('/^[a-f0-9]{40}$/D',$revision))throw new RuntimeException('Agent revision unavailable');
     $post=static function(string $endpoint,array $payload)use($config,$credential):array{
-        $ch=curl_init($config['central_url'].$endpoint);
+        static $ch = null;
+        $ch ??= curl_init();
+        curl_reset($ch); // Retain the verified connection across sequential chunks.
+        curl_setopt($ch, CURLOPT_URL, $config['central_url'].$endpoint);
+        $artifact = in_array($payload['queue'] ?? '', ['ios-artifact','mobile-artifact'], true);
         curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),
             CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.$credential,'X-DevMcp-Machine: '.$config['machine_id']],
-            CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>30,CURLOPT_CAINFO=>$config['ca_file'],
+            CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>($artifact ? 20 : 30),CURLOPT_CAINFO=>$config['ca_file'],
             CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_FOLLOWLOCATION=>false]);
-        for($attempt=0;$attempt<15;++$attempt){
+        $attempts = $artifact ? 3 : 15;
+        for($attempt=0;$attempt<$attempts;++$attempt){
             $body=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$errno=curl_errno($ch);
+            if ($artifact) {
+                // The store verifies replayed bytes, including the final chunk.
+                if (!in_array($errno, [CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT, CURLE_SEND_ERROR, CURLE_RECV_ERROR, CURLE_GOT_NOTHING], true)
+                    && !in_array($status, [502,503,504], true)) break;
+                if ($attempt + 1 < $attempts) sleep(1);
+                continue;
+            }
             if($errno!==CURLE_COULDNT_CONNECT)break;
             // Keep the responsible app alive while macOS presents Local Network consent.
             if($attempt<14)sleep(2);
+        }
+        if ($artifact && $errno === CURLE_OPERATION_TIMEDOUT)
+            throw new RuntimeException('Artifact transfer timed out after 3 attempts (20s per request)');
+        if ($artifact && $status === 400 && is_string($body)) {
+            $reason = json_decode($body, true)['error'] ?? null;
+            if (is_string($reason) && preg_match('/^artifact_[a-z_]{1,48}$/D', $reason))
+                throw new RuntimeException("Central server rejected upload ($reason)");
         }
         if(!is_string($body)||$status!==200||strlen($body)>16*1024*1024)throw new RuntimeException('Central request failed (HTTP '.(int)$status.'; curl_errno='.(int)$errno.')');
         $reply=json_decode($body,true,32,JSON_THROW_ON_ERROR);

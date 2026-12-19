@@ -161,11 +161,14 @@ final class MacIosRuntime
             $info=$target==='simulator'?$apps[0].'/Info.plist':$archive.'/Products/Applications/'.basename((glob($archive.'/Products/Applications/*.app')?:[''])[0]).'/Info.plist';
             self::progress('reading-artifact');
             $metadata=json_decode(self::capture(['/usr/bin/plutil','-convert','json','-o','-',$info]),true,32,JSON_THROW_ON_ERROR);
+            $size = filesize($artifact);
+            if (!$size || $size > 268435456) throw new RuntimeException('reading-artifact: missing, empty or oversized artifact');
+            $digest = hash_file('sha256', $artifact);
+            if ($digest === false) throw new RuntimeException('reading-artifact: cannot calculate SHA-256');
             $result=['project_id'=>$job['project_id'],'revision'=>$revision,'build_id'=>$id,'target'=>$target,
-                'signed'=>$signed,'artifact_local'=>$artifact,'size'=>filesize($artifact),'sha256'=>hash_file('sha256',$artifact),
+                'signed'=>$signed,'artifact_local'=>$artifact,'size'=>$size,'sha256'=>$digest,
                 'bundle_id'=>$metadata['CFBundleIdentifier'],'version'=>(string)$metadata['CFBundleVersion'],
                 'title'=>$metadata['CFBundleDisplayName']??$metadata['CFBundleName'],'log_tail'=>self::tail($log)];
-            if($result['size']>268435456)throw new RuntimeException('Build artifact exceeds the 256 MiB delivery limit');
             file_put_contents($resultFile,json_encode($result,JSON_THROW_ON_ERROR));
             return $result;
         } catch(\Throwable $error) {
@@ -200,8 +203,27 @@ final class MacIosRuntime
     {
         $p=proc_open($argv,[0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['file','/dev/null','w']],$pipes);
         if(!is_resource($p))throw new RuntimeException('Xcode diagnostic unavailable');
-        $body=stream_get_contents($pipes[1]);fclose($pipes[1]);
-        $code=proc_close($p);
+        $seconds = $argv[0] === '/usr/bin/plutil' ? 15 : 60;
+        $deadline = hrtime(true) + $seconds * 1_000_000_000;
+        $body = '';
+        stream_set_blocking($pipes[1], false);
+        try {
+            do {
+                $body .= stream_get_contents($pipes[1]);
+                $status = proc_get_status($p);
+                if (!$status['running']) break;
+                if (hrtime(true) >= $deadline) {
+                    proc_terminate($p, 9);
+                    throw new RuntimeException("{$argv[0]} timed out after {$seconds}s");
+                }
+                usleep(10000);
+            } while (true);
+            $body .= stream_get_contents($pipes[1]);
+            $code = $status['exitcode'];
+        } finally {
+            fclose($pipes[1]);
+            proc_close($p);
+        }
         if(!in_array($code,$allowed,true))throw new RuntimeException('Xcode diagnostic failed: '.$argv[0]);
         return $body;
     }
