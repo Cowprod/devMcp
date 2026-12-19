@@ -30,7 +30,7 @@ final class MacProjectRuntime extends RemoteProjectRuntime
             return ['update_status'=>'triggered','completion'=>'asynchronous',
                 'message'=>'Updater started independently; verify installed revision after next poll'];
         }
-        if(!in_array($job['operation']??'', ['ios_capabilities','ios_build','android_build'],true))return parent::run($job,$policy);
+        if(!in_array($job['operation']??'', ['ios_capabilities','ios_build','android_build','theme_install'],true))return parent::run($job,$policy);
         if(($policy['enabled']??false)!==true||($job['machine_id']??null)!==($policy['machine_id']??null)
             ||!preg_match('/^[a-f0-9]{32}$/D',$job['id']??''))throw new RuntimeException('Invalid iOS agent identity');
         require_once __DIR__.'/MacIosRuntime.php';
@@ -45,6 +45,10 @@ final class MacProjectRuntime extends RemoteProjectRuntime
         $meta=static::json($workspace.'/.project.json');
         if(isset($job['deployment_id'],$meta['deployment_id'])&&$job['deployment_id']!==$meta['deployment_id'])throw new RuntimeException('Mobile workspace belongs to another deployment');
         if(($meta['project_id']??null)!==$project)throw new RuntimeException('iOS project identity mismatch');
+        if ($job['operation'] === 'theme_install') {
+            require_once __DIR__.'/MacTheme.php';
+            return MacTheme::install($workspace, $job);
+        }
         if($job['operation']==='ios_capabilities')return MacIosRuntime::capabilities();
         $package=RemoteProjectPackage::validate($job['package']??[], $root === RemoteProjectPackage::MAC_SSD_ROOT);
         if($package['project_id']!==$project||$package['repository']!==$meta['repository'])throw new RuntimeException('iOS build source repository mismatch');
@@ -52,6 +56,10 @@ final class MacProjectRuntime extends RemoteProjectRuntime
             ($policy['heartbeat'])(['stage'=>'staging-source','pid'=>null,'elapsed_seconds'=>0,'log_bytes'=>0,'log_tail'=>'']);
         static::stage($workspace,$package);
         $tools=require dirname(__DIR__,2).'/agent-settings.php';
+        if (isset($job['theme_sha']) && is_dir($workspace.'/.devmcp-themes')) {
+            $tools['theme_workspace'] = $workspace;
+            $tools['theme_sha'] = $job['theme_sha'];
+        }
         $tools['build_start']=$policy['build_start']??null;
         $tools['backend_url']=$meta['url']??null;$tools['backend_revision']=$meta['active_revision']??null;
         if($job['operation']==='android_build'){

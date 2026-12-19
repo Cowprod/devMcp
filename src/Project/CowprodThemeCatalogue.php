@@ -166,6 +166,38 @@ final class CowprodThemeCatalogue
         });
     }
 
+    /** The caller owns the job completion transaction. Lock the same row as local installs. */
+    public function confirmRemote(string $project, string $theme, string $sha, array $expected): bool
+    {
+        if (!$this->oConn->inTransaction() || !preg_match('/^[a-f0-9]{40}$/D', $sha))
+            throw new RuntimeException('Invalid remote theme confirmation');
+        $aMere = $this->ligne($project, true);
+        $aCurrent = $this->projection($project, $aMere);
+        if (!$aMere || $aCurrent['theme_id'] === null)
+            return false;
+        if ($aCurrent['theme_id'] === $theme && $aCurrent['installed_sha'] === $sha)
+            return true;
+        if (array_replace($aCurrent, $expected) !== $aCurrent || count($expected) !== count($aCurrent))
+            return false;
+        $bSession = isset($_SESSION);
+        $aSession = $_SESSION ?? [];
+        try {
+            $_SESSION = ['logged'=>'1', 'sUser'=>$this->sActeur] + $aSession;
+            try {
+                $id = $this->idTheme($theme);
+            } catch (InvalidArgumentException) {
+                return false;
+            }
+            $this->enregistrer($project, $aMere, $id, $sha);
+            return true;
+        } finally {
+            if ($bSession)
+                $_SESSION = $aSession;
+            else
+                unset($_SESSION);
+        }
+    }
+
     private function enregistrer(string $sProjet, ?array $aMere, string $sTheme, ?string $sSha): void
     {
         $oConn = $this->oConn;

@@ -66,6 +66,10 @@ final class MacCordovaIos
         $run([$node,$cordova,'--version','--no-telemetry'],$root);
         if(isset($config['web_build_script']))$run([$node,$npm,'run',$config['web_build_script']],$root);
         // Restore the explicitly requested platform with its versioned hooks.
+        if (isset($tools['theme_workspace'], $tools['theme_sha'])) {
+            require_once __DIR__.'/MacTheme.php';
+            MacTheme::apply($tools['theme_workspace'], $tools['theme_sha'], $root.'/www');
+        }
         $run([$node,$cordova,'prepare',$platform,'--no-telemetry'],$root);
         if(isset($config['verify_script']))$run([$node,$npm,'run',$config['verify_script']],$root);
         if($platform==='android')return ['root'=>$root,'container'=>$root.'/platforms/android'];

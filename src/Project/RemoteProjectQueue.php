@@ -127,6 +127,10 @@ final class RemoteProjectQueue
         $id = bin2hex(random_bytes(16));
         $request = ['id' => $id, 'machine_id' => $record['machine_id'],
             'project_id' => $project, 'operation' => $operation] + $details;
+        if ($operation === 'theme_install') {
+            $request['workspace_path'] = $record['workspace_path'];
+            $request['deployment_id'] = $record['deployment_id'];
+        }
         if(($record['config_json']??null)!==null){
             $agent=$this->db->prepare('SELECT agent_version FROM dm_machine WHERE id=?');$agent->execute([$record['machine_id']]);
             if(!preg_match('/^projects-v1:[a-f0-9]{40}:inst1$/D',$agent->fetchColumn()?:''))throw new \Mcp\Exception\ToolCallException('Instance-aware agent update required');
@@ -319,7 +323,12 @@ final class RemoteProjectQueue
                 throw new RuntimeException('Remote project job is unknown');
             }
             if ($r['state'] === 'succeeded' || $r['state'] === 'failed') {
-                if (json_decode($r['result_json'], true, 32, JSON_THROW_ON_ERROR) !== $result) {
+                $stored = json_decode($r['result_json'], true, 32, JSON_THROW_ON_ERROR);
+                if ($r['operation'] === 'theme_install' && ($stored['receipt_hash'] ?? null) === hash('sha256', json_encode($result, JSON_THROW_ON_ERROR))) {
+                    $this->db->commit();
+                    return;
+                }
+                if ($stored !== $result) {
                     throw new RuntimeException('Remote project result differs from the recorded result');
                 }
                 $this->db->commit();
@@ -331,6 +340,20 @@ final class RemoteProjectQueue
             $history = CowprodRegistryHistory::configured($this->db,$this->catalogueConfig,'agent:'.$machine);
             $request=json_decode($r['request_json'],true,32,JSON_THROW_ON_ERROR);
             if(($result['ok']??null)===true&&($request['operation']??null)==='instance'&&(($result['data']['deployment_id']??null)!==$r['deployment_id']||($result['data']['configuration_revision']??null)!==$request['configuration_revision']))throw new RuntimeException('Instance result has the wrong deployment or configuration identity');
+            if ($r['operation'] === 'theme_install' && ($result['ok'] ?? false) === true) {
+                $data = $result['data'] ?? [];
+                $sha = $request['package']['revision'];
+                $theme = $request['theme_id'];
+                $catalogue = ThemeCatalogue::forRuntime($this->db, $this->catalogueConfig, 'agent:'.$machine);
+                if (($data['deployment_id'] ?? null) !== $r['deployment_id']
+                    || ($data['project_id'] ?? null) !== $r['project_id']
+                    || ($data['theme_id'] ?? null) !== $theme || ($data['installed_sha'] ?? null) !== $sha
+                    || !$catalogue instanceof CowprodThemeCatalogue
+                    || !$catalogue->confirmRemote($r['project_id'], $theme, $sha, $request['previous_selection'])) {
+                    $result = ['ok'=>false, 'error'=>'Theme assignment changed or installation receipt invalid',
+                        'receipt_hash'=>hash('sha256', json_encode($result, JSON_THROW_ON_ERROR))];
+                }
+            }
             if (($result['ok'] ?? null) === true && in_array($r['operation'], ['create', 'sync', 'deploy'], true)) {
                 $data = $result['data'] ?? null;
                 $p = (new self($this->db,$r['deployment_id']))->project($r['project_id']);

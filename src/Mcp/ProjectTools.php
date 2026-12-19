@@ -813,10 +813,30 @@ final class ProjectTools
     {
         try {
             if(!preg_match('/^[a-f0-9]{40}$/D',$sha))throw new InvalidArgumentException('Invalid SHA');
-            $target=$this->localActionProject($project);
             $catalogue=$this->themeCatalogue();
             $selection=$catalogue->assignment($project);
             $theme=$theme??$selection['theme_id']??throw new InvalidArgumentException('Select theme first');
+            if (!isset($this->projects->all()[$project])) {
+                $queue = $this->remoteTools->projectQueue();
+                $remote = $queue->project($project);
+                if (!$remote)
+                    $this->rejectActionLookup($project, null, 'PROJECT_UNAVAILABLE');
+                if ($remote['os_family'] !== 'macos' || !$remote['ready'])
+                    throw new InvalidArgumentException('Remote themes require a provisioned macOS workspace');
+                if (!$catalogue instanceof \Cowprod\DevMcp\Project\CowprodThemeCatalogue || !$selection['theme_id'])
+                    throw new InvalidArgumentException('Select a theme in the Cowprod catalogue first');
+                $info = $catalogue->info($theme);
+                if (!preg_match('~^https://github\.com/(Cowprod/[A-Za-z0-9][A-Za-z0-9._-]*)/?$~D', $info['repository'], $match))
+                    throw new InvalidArgumentException('Expected an approved Cowprod theme repository');
+                $queue->assertMachineReady($remote['machine_id']);
+                $job = $queue->enqueue($project, 'theme_install', [
+                    'theme_id'=>$theme, 'previous_selection'=>$selection,
+                    'package'=>['transport'=>'git', 'project_id'=>$project,
+                        'repository'=>preg_replace('/\.git$/', '', $match[1]), 'revision'=>$sha],
+                ]);
+                return $job + ['theme_id'=>$theme, 'requested_sha'=>$sha, 'next_tool'=>'job_status'];
+            }
+            $target=$this->localActionProject($project);
             $source=$this->localActionProject($catalogue->info($theme)['project']);
             $git=new \Symfony\Component\Process\Process(['git','rev-parse','HEAD'],$source->root);
             $git->mustRun();

@@ -113,6 +113,11 @@ final class RemoteTools
                 }
                 $details['runtime'] = $arguments['runtime'];
             }
+            if (in_array($operation, ['ios_build','android_build'], true) && isset($this->catalogueConfig['cowprod_themes'])) {
+                $choice = $this->themeCatalogue()->assignment($project);
+                if ($choice['installed_sha'] !== null)
+                    $details['theme_sha'] = $choice['installed_sha'];
+            }
             if($operation==='android_build')$details['arguments']=[];
             if($operation==='ios_build'){
                 $details['arguments']=array_diff_key($arguments,['commit'=>true]);

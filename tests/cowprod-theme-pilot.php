@@ -121,6 +121,29 @@ try
     verifier((int)$oDb->query("SELECT COUNT(*) FROM T_THEME WHERE THE_CH_SLUG='aurore' AND THE_DT_SUPPRESSION IS NOT NULL AND THE_CH_SUPPRESSION='web-admin: alice'")->fetchColumn() === 2, 'historique et suppression signés');
     $oCatalogue->register(...$aCharte);
     verifier($oCatalogue->info('aurore')['projects'] === [], 'réinscription sans ancienne affectation');
+    $oDb->exec("CREATE TEMPORARY TABLE dm_remote_project_job (id VARCHAR(32), machine_id VARCHAR(32),
+        project_id VARCHAR(64), deployment_id VARCHAR(32), operation VARCHAR(32), state VARCHAR(32),
+        request_json TEXT, result_json TEXT, finished_at DATETIME(6))");
+    $oQueue = new \Cowprod\DevMcp\Project\RemoteProjectQueue($oDb, catalogueConfig: $aConfig);
+    $oCatalogue->select('test-remote', 'aurore');
+    $aRequest = ['theme_id'=>'aurore','package'=>['revision'=>$sSha],
+        'previous_selection'=>$oCatalogue->assignment('test-remote')];
+    $aResult = ['ok'=>true,'data'=>['theme_id'=>'aurore','installed_sha'=>$sSha,
+        'deployment_id'=>'dep','project_id'=>'test-remote']];
+    foreach (['wrong','stale','valid'] as $sJob) {
+        $oDb->prepare("INSERT INTO dm_remote_project_job VALUES (?, 'mini','test-remote','dep','theme_install','claimed',?,NULL,NULL)")
+            ->execute([$sJob,json_encode($aRequest,JSON_THROW_ON_ERROR)]);
+        if ($sJob === 'stale')
+            $oCatalogue->select('test-remote','quartz');
+        if ($sJob === 'valid')
+            $oCatalogue->select('test-remote','aurore');
+        $aResult['data']['deployment_id'] = $sJob === 'wrong' ? 'other' : 'dep';
+        $oQueue->finish('mini',$sJob,$aResult);
+        $oQueue->finish('mini',$sJob,$aResult);
+        verifier($oDb->query("SELECT state FROM dm_remote_project_job WHERE id='$sJob'")->fetchColumn()
+            === ($sJob === 'valid' ? 'succeeded' : 'failed'), 'confirmation distante '.$sJob);
+        verifier($oCatalogue->assignment('test-remote')['installed_sha'] === ($sJob === 'valid' ? $sSha : null), 'SHA distant '.$sJob);
+    }
     echo 'Pilote thèmes OK sur '.$oDb->getAttribute(PDO::ATTR_SERVER_VERSION).PHP_EOL;
 }
 finally

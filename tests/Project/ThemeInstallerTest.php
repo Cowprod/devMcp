@@ -4,6 +4,7 @@ namespace Cowprod\DevMcp\Tests\Project;
 
 use Cowprod\DevMcp\Project\ThemeInstaller;
 use Cowprod\DevMcp\Project\ThemeCatalogue;
+use Cowprod\DevMcp\Project\MacTheme;
 use PHPUnit\Framework\TestCase;
 use PDO;
 
@@ -24,6 +25,24 @@ final class ThemeInstallerTest extends TestCase
         foreach($it as $f) {if($f->isDir()&&!$f->isLink())rmdir($f->getPathname());else unlink($f->getPathname());}
         rmdir($this->root);
     }
+    public function testMacBuildLinksOnlyTheRequestedThemeOnce(): void
+    {
+        $root = realpath($this->root);
+        $www = $root.'/target';
+        $sha = str_repeat('a', 40);
+        mkdir($root.'/.devmcp-themes');
+        (new ThemeInstaller())->install($root.'/source', $root.'/.devmcp-themes', $sha, ['bootstrap.min.css']);
+        file_put_contents($www.'/index.html', '<html><head></head><body></body></html>');
+        file_put_contents($www.'/icon.png', 'original');
+        MacTheme::apply($root, $sha, $www);
+        MacTheme::apply($root, $sha, $www);
+        self::assertSame(1, substr_count(file_get_contents($www.'/index.html'), 'devmcp-theme/current.css'));
+        self::assertSame('original', file_get_contents($www.'/icon.png'));
+        self::assertSame('body{margin:0}', file_get_contents($www.'/custom.css'));
+        $this->expectException(\RuntimeException::class);
+        MacTheme::apply($root, str_repeat('b', 40), $www);
+    }
+
     public function testInstallUpdateAndIdempotence(): void
     {
         $i=new ThemeInstaller();
