@@ -10,7 +10,7 @@ use Symfony\Component\Process\Process;
 final class ProjectTemplatePublisher
 {
     /** Only the newly created repository is seeded, without a second registered workspace. */
-    public function initializeRemote(string $source, string $repository, string $sha, string $project, ?string $team=null, string $type='cordova'): string
+    public function initializeRemote(string $source, string $repository, string $sha, string $project, ?string $team=null, string $type='cordova',?array $assets=null): string
     {
         RemoteProjectPackage::projectId($project);
         if ($repository !== 'Cowprod/'.$project) throw new InvalidArgumentException('Unexpected new repository');
@@ -18,7 +18,7 @@ final class ProjectTemplatePublisher
         if (!mkdir($root,0700)) throw new RuntimeException('Cannot stage Cordova template');
         try {
             $clone = (new LocalWorkspaceProvisioner($root))->provision($project,$repository);
-            if (in_array($type,['html','node'],true)) return $this->web($clone['workspace_path'],$project,$type);
+            if (in_array($type,['html','node'],true)) return $this->web($clone['workspace_path'],$project,$type,$assets);
             return $this->apply($source,$clone['workspace_path'],$sha,$project,'cordova',$team);
         } finally {
             $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
@@ -30,23 +30,47 @@ final class ProjectTemplatePublisher
         }
     }
 
-    public function web(string $target,string $project,string $type): string
+    public function web(string $target,string $project,string $type,array $assets): string
     {
         $target = $this->canonical($target);
         if (!preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D',$project) || !in_array($type,['html','node'],true)
             || $this->git($target,['status','--porcelain'])!=='' || $this->git($target,['rev-parse','--abbrev-ref','HEAD'])!=='main')
             throw new RuntimeException('Invalid web project or dirty target');
-        $files = ['public/index.html'=>"<!doctype html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>$project</title></head><body><main><h1>$project</h1></main></body></html>\n"];
+        $sha = $assets['sha'];
+        if (!preg_match('/^[a-f0-9]{40}$/D',$sha)) throw new RuntimeException('Invalid web theme revision');
+        $links = '<link rel="stylesheet" href="devmcp-theme/current.css">';
+        $base = 'devmcp-theme/'.$sha.'/';
+        foreach ($assets['resources'] as $path) {
+            $url = htmlspecialchars($base.$path,ENT_QUOTES,'UTF-8');
+            $links .= match($path) {
+                'assets/fontawesome/css/all.min.css'=>'<link rel="stylesheet" href="'.$url.'">',
+                'assets/bootstrap.bundle.min.js'=>'<script defer src="'.$url.'"></script>',
+                default=>$path===($assets['app_icon']??null) ? '<link rel="icon" href="'.$url.'">' : '',
+            };
+        }
+        $files = ['public/index.html' =>"<!doctype html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>$project</title>$links</head><body><main><h1>$project</h1></main></body></html>\n"];
         if ($type==='node') {
             $files['package.json'] = json_encode(['name'=>$project,'private'=>true,'scripts'=>['start'=>'node server.js']],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR)."\n";
             $files['server.js'] = <<<'JS'
 const { createServer } = require('node:http');
-const { readFileSync } = require('node:fs');
-const page = readFileSync(__dirname + '/public/index.html');
-createServer((req, res) => {
-  if (req.url !== '/') return res.writeHead(404).end();
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end(page);
+const { readFile, realpath } = require('node:fs/promises');
+const { extname, join } = require('node:path');
+const types = {css:'text/css', js:'text/javascript', woff:'font/woff', woff2:'font/woff2',
+  ttf:'font/ttf', otf:'font/otf', eot:'application/vnd.ms-fontobject', png:'image/png',
+  jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp', ico:'image/x-icon'};
+createServer(async (req, res) => {
+  const path = req.url.split('?')[0];
+  const home = path === '/' || path === '/index.html';
+  const ext = extname(path).slice(1).toLowerCase();
+  if (!home && (!/^\/devmcp-theme\/(?:[\w-]+\/)*[\w-][\w.-]*$/.test(path) || !Object.hasOwn(types, ext)))
+    return res.writeHead(404).end();
+  try {
+    const file = join(__dirname, 'public', home ? 'index.html' : path);
+    if (await realpath(file) !== file) return res.writeHead(404).end();
+    const data = await readFile(file);
+    res.writeHead(200, { 'Content-Type': home ? 'text/html; charset=utf-8' : types[ext] });
+    res.end(data);
+  } catch { res.writeHead(404).end(); }
 }).listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1');
 JS;
         }
@@ -58,7 +82,11 @@ JS;
                 if (fwrite($stream,$content)!==strlen($content)) throw new RuntimeException('Incomplete web template');
             } finally { fclose($stream); }
         }
-        return $this->publish($target,array_keys($files),$type);
+        $installer = new ThemeInstaller();
+        $installer->install($assets['distribution'],$target.'/public',$sha,$assets['resources']);
+        if (!$installer->activate($target.'/public',$sha)['page_linked'])
+            throw new RuntimeException('Missing web theme link');
+        return $this->publish($target,[...array_keys($files),'public/devmcp-theme'],$type);
     }
 
     public function apply(string $source,string $target,string $sha,string $project,string $type="cordova",?string $team=null): string

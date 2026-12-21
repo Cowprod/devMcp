@@ -126,6 +126,18 @@ jobs:
           coverage: none
       - run: php outils/verifier-socle.php
 YAML;
+        // Keep the original, verified CSS available for projects without a selected theme.
+        $sLien = '<link rel="stylesheet" href="/assets/bootstrap/css/bootstrap.min.css">';
+        if (isset($aFichiers['public/top.php'])) {
+            $sTheme = <<<'HTML'
+<?php if (is_file(__DIR__.'/devmcp-theme/current.css')): ?>
+    <link rel="stylesheet" href="/devmcp-theme/current.css">
+<?php else: ?>
+    <link rel="stylesheet" href="/assets/bootstrap/css/bootstrap.min.css">
+<?php endif; ?>
+HTML;
+            $aFichiers['public/top.php'] = str_replace($sLien,$sTheme,$aFichiers['public/top.php']);
+        }
         ksort($aFichiers);
         $aFichiers['socle.lock.json'] = json_encode([
             'repository' => self::DEPOT,

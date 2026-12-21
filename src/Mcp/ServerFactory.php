@@ -131,7 +131,7 @@ final class ServerFactory
                 'machine' => ['type' => 'string', 'description' => 'local par défaut, ou nom/ID d’une machine équipée de l’agent projets.'],
                 'project_type' => ['type' => 'string', 'enum' => ['generic','cordova',...ProjectTools::GUIDED_TYPES]],
                 'team_id'=>['type'=>'string','description'=>'Team Apple choisie pour iOS, identifiant ou nom unique.'],
-                'theme' => ['type'=>'string','description'=>'Charte Cordova du catalogue. Par défaut, la charte désignée par le catalogue.'],
+                'theme' => ['type'=>'string','description'=>'Charte du catalogue choisie par l’utilisateur pour HTML, PHP, Node.js, iOS ou Android.'],
                 'template_sha' => ['type' => 'string', 'pattern' => '^[a-f0-9]{40}$', 'description' => 'Révision optionnelle du modèle PHP ou Cordova. Sinon la révision du modèle présent sur le serveur.'],
                 'confirmation' => ['type' => 'string', 'enum' => ['CREATE_PROJECT']],
             ],
@@ -170,7 +170,7 @@ final class ServerFactory
             'commit'=>['type'=>['string','null'],'pattern'=>'^[a-f0-9]{40}$'],'runtime'=>['type'=>['string','null'],'enum'=>['static','php','node',null]]],
             'required'=>['deployment_id','action'],'additionalProperties'=>false];
         $builder = Server::builder()
-            ->setInstructions('Pour tout nouveau projet, commencer par project_plan avec le nom et les choix connus. Poser uniquement les questions retournées. Ne jamais inventer la Team Apple. Résumer puis appeler project_create après accord.')
+            ->setInstructions('Pour tout nouveau projet, commencer par project_plan avec le nom et les choix connus. Toujours demander la charte si elle manque, même pour le web. Poser uniquement les questions retournées. Ne jamais inventer la Team Apple. Résumer puis appeler project_create après accord.')
             ->setServerInfo(
                 'devMcp',
                 '0.6.0',

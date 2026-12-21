@@ -6,13 +6,13 @@ Le but est de permettre à ChatGPT de piloter les opérations de développement 
 
 ## Créer un projet
 
-Commencer par `project_plan` avec le nom seul ou les choix déjà connus. Cet outil en lecture seule renvoie les questions à poser ensemble. À chaque réponse, transmettre de nouveau les choix connus. Quand le résultat est `ready`, présenter le récapitulatif puis, après accord, transmettre `create_arguments` à `project_create`.
+Commencer par `project_plan` avec le nom seul ou les choix déjà connus. Cet outil en lecture seule renvoie les questions à poser ensemble. Toujours demander la charte si elle manque, y compris pour le web. À chaque réponse, transmettre de nouveau les choix connus. Quand le résultat est `ready`, présenter le récapitulatif puis, après accord, transmettre `create_arguments` à `project_create`.
 
 | Type | Initialisation | Choix à compléter |
 |---|---|---|
-| html | Page statique dans public/ | Serveur local par défaut |
-| php | Socle PHP Cowprod | Initialisation locale |
-| node | server.js, package.json et page publique | Serveur local par défaut |
+| html | Page statique dans public/ | Charte, serveur local par défaut |
+| php | Socle PHP Cowprod | Charte, initialisation locale |
+| node | server.js, package.json et page publique | Charte, serveur local par défaut |
 | ios | Cordova et .devmcp/ios.json | Charte et Team Apple |
 | android | Cordova et .devmcp/android.json | Charte |
 

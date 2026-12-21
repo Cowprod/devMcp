@@ -25,6 +25,20 @@ final class ThemeInstallerTest extends TestCase
         foreach($it as $f) {if($f->isDir()&&!$f->isLink())rmdir($f->getPathname());else unlink($f->getPathname());}
         rmdir($this->root);
     }
+    public function testPhpThemeUsesManagedLinkWithoutRewritingTheSocle(): void
+    {
+        $target=$this->root.'/target';
+        $sha=str_repeat('c',40);
+        $header='<link rel="stylesheet" href="/devmcp-theme/current.css">';
+        file_put_contents($target.'/top.php',$header);
+        file_put_contents($target.'/index.php','<?php require __DIR__."/top.php";');
+        $installer=new ThemeInstaller();
+        $installer->install($this->root.'/source',$target,$sha,['bootstrap.min.css']);
+        self::assertTrue($installer->activate($target,$sha)['page_linked']);
+        self::assertStringContainsString($sha.'/bootstrap.min.css',file_get_contents($target.'/devmcp-theme/current.css'));
+        self::assertSame($header,file_get_contents($target.'/top.php'));
+    }
+
     public function testMacBuildLinksOnlyTheRequestedThemeOnce(): void
     {
         $root = realpath($this->root);

@@ -268,15 +268,23 @@ final class ProjectTools
                 $questions['name'] = ['ask'=>'Ce dépôt est déjà réservé. Quel autre nom utiliser ?'];
             }
         }
+        $themes = $this->remoteTools ? $this->themeCatalogue()->all() : [];
+        $ids = array_column($themes,'id');
+        if (!$ids) $blocked[] = 'Aucune charte disponible.';
+        elseif ($theme===null || !in_array(strtolower($theme),$ids,true))
+            $questions['theme'] = ['ask'=>'Quelle charte graphique utiliser ?', 'choices'=>$ids,
+                'defaults'=>array_column(array_filter($themes,static fn($t)=>$t['is_default']??false),'id')];
+        else $answers['theme'] = strtolower($theme);
+
+
         if (!in_array($project_type,self::GUIDED_TYPES,true)) {
-            $questions['project_type'] = ['ask'=>'Quel type de projet veux-tu créer ?', 'choices'=>self::GUIDED_TYPES];
+            $questions = ['project_type'=>['ask'=>'Quel type de projet veux-tu créer ?', 'choices'=>self::GUIDED_TYPES]] + $questions;
         } else {
             $answers['project_type'] = $project_type;
             if (!$mobile) {
                 $answers['machine'] = $machine ?: 'local';
                 if ($project_type==='php' && $answers['machine']!=='local')
                     $questions['machine'] = ['ask'=>'Initialiser le socle PHP sur TouchDeck avant le déploiement distant ?', 'choices'=>['local']];
-                if ($theme!==null) $blocked[] = 'La charte web se configure après la création.';
             } else {
                 $machines = $this->remoteTools?->mobileMachines($project_type) ?? [];
                 $matches = array_values(array_filter($machines,static fn($m)=>!$machine || $m['id']===$machine || strcasecmp($m['name'],$machine)===0));
@@ -284,14 +292,6 @@ final class ProjectTools
                 elseif (count($matches)!==1)
                     $questions['machine'] = ['ask'=>'Quel Mac utiliser ?', 'choices'=>array_column($machines,'name')];
                 else $answers['machine'] = $matches[0]['name'];
-
-                $themes = $this->remoteTools ? $this->themeCatalogue()->all() : [];
-                $ids = array_column($themes,'id');
-                if (!$ids) $blocked[] = 'Aucune charte disponible.';
-                elseif ($theme===null || !in_array(strtolower($theme),$ids,true))
-                    $questions['theme'] = ['ask'=>'Quelle charte graphique utiliser ?', 'choices'=>$ids,
-                        'defaults'=>array_column(array_filter($themes,static fn($t)=>$t['is_default']??false),'id')];
-                else $answers['theme'] = strtolower($theme);
 
                 if ($project_type==='ios' && isset($answers['machine'])) {
                     $inventory = $this->remoteTools->signingTeams($matches[0]['id']);
@@ -333,9 +333,9 @@ final class ProjectTools
             if ($guide['summary']['project_id']!==$project_id)
                 throw new InvalidArgumentException('Use the project_id returned by project_plan');
             $machine = $guide['summary']['machine'];
+            $theme = $guide['summary']['theme'];
             $team_id = $guide['summary']['team_id'] ?? null;
             if (in_array($project_type,['ios','android'],true)) {
-                $theme = $guide['summary']['theme'];
                 $project_type = 'cordova';
             }
         } elseif ($team_id!==null) throw new InvalidArgumentException('Use project_type ios for Apple signing');
@@ -362,8 +362,12 @@ final class ProjectTools
             $assets = $this->themeAssets($theme,null);
             $plan = ['team_id'=>$team_id,'template'=>$template['id'],'source'=>$root,'revision'=>$template_sha,
                 'theme_id'=>$theme,'package'=>$this->themePackage($project_id,$assets)];
+        } elseif (in_array($project_type,['html','node','php'],true)) {
+            $assets = $this->themeAssets($theme,null);
+            \Cowprod\DevMcp\Project\ThemeInstaller::validateDistribution($assets['distribution'],$assets['resources']);
+            $plan = ['theme_id'=>$theme,'web'=>$assets];
         } elseif ($theme !== null) {
-            throw new InvalidArgumentException('Automatic theme installation requires project_type=cordova');
+            throw new InvalidArgumentException('Specify the project type to install a theme');
         }
         $result = $this->createProjectWithTemplate($project_id, $description, $confirmation, $machine, $project_type, $template_sha, $plan);
         $result['reference_context'] = $reference;
@@ -478,7 +482,10 @@ final class ProjectTools
         if (in_array($project_type,['html','node'],true)) {
             try {
                 $root = $this->localActionProject($project_id)->root;
-                $aGeneration['template'] = (new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->web($root,$project_id,$project_type);
+                $catalogue = $this->themeCatalogue();
+                $catalogue->select($project_id,$plan['theme_id']);
+                $aGeneration['template'] = (new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->web($root,$project_id,$project_type,$plan['web']);
+                $aGeneration['theme'] = $this->confirmWebTheme($project_id,$plan,$aGeneration['template']);
             } catch (\Throwable $error) {
                 $aGeneration = ['state'=>'partial_failure','failure'=>['stage'=>'template_publish','message'=>$error->getMessage()]];
             }
@@ -490,7 +497,7 @@ final class ProjectTools
                 if ($plan !== null) {
                     $stage = 'theme_publish';
                     $this->themeSelect($project_id,$plan['theme_id']);
-                    $this->themeInstall($project_id,$plan['package']['revision']);
+                    $this->themeInstall($project_id,$plan['web']['sha'] ?? $plan['package']['revision']);
                     $aGeneration['theme'] = $this->themePublish($project_id);
                 }
             } catch (\Throwable $oErreur) {
@@ -500,7 +507,7 @@ final class ProjectTools
                 ]);
                 $aGeneration = [
                     'state' => 'partial_failure',
-                    'failure' => ['stage'=>$stage, 'code'=>$plan === null ? 'COWPROD_PHP_TEMPLATE_FAILED' : 'CORDOVA_INITIALIZATION_FAILED'],
+                    'failure' => ['stage'=>$stage, 'code'=>$project_type === 'php' ? 'COWPROD_PHP_TEMPLATE_FAILED' : 'CORDOVA_INITIALIZATION_FAILED'],
                 ];
             }
         }
@@ -519,6 +526,13 @@ final class ProjectTools
         ];
     }
 
+    private function confirmWebTheme(string $project,array $plan,string $commit): array
+    {
+        $sha = $plan['web']['sha'];
+        return $this->themeCatalogue()->installLocal($project,$plan['theme_id'],$sha,
+            static fn()=>['sha'=>$sha,'published_commit'=>$commit,'page_linked'=>true]);
+    }
+
     public function projectCreateRemote(string $project_id, string $description, string $machine, string $confirmation, ?array $plan=null, string $type='generic'): array
     {
         if ($confirmation !== 'CREATE_PROJECT' || $this->githubCreator === null
@@ -527,7 +541,7 @@ final class ProjectTools
         }
         \Cowprod\DevMcp\Project\RemoteProjectPackage::projectId($project_id);
         $destination = $this->remoteTools->machineForProvisioningPreview($machine);
-        if ($plan !== null && (($destination['os_family'] ?? null) !== 'macos'
+        if (isset($plan['template']) && (($destination['os_family'] ?? null) !== 'macos'
             || !$this->themeCatalogue() instanceof \Cowprod\DevMcp\Project\CowprodThemeCatalogue))
             throw new InvalidArgumentException('Remote Cordova initialization requires a Mac and the Cowprod theme catalogue');
         $queue = $this->remoteTools->projectQueue();
@@ -550,8 +564,10 @@ final class ProjectTools
         try {
             if (in_array($type,['html','node'],true)) {
                 $stage = 'template_publish';
+                $this->themeCatalogue()->select($project_id,$plan['theme_id']);
                 $created['template'] = (new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->initializeRemote(
-                    '',$repository,'',$project_id,null,$type);
+                    '',$repository,'',$project_id,null,$type,$plan['web']);
+                $created['theme'] = $this->confirmWebTheme($project_id,$plan,$created['template']);
                 $stage = 'remote_source_snapshot';
             } elseif ($plan !== null) {
                 $stage = 'template_publish';
@@ -991,7 +1007,7 @@ final class ProjectTools
             if(!is_dir($fonts) || !glob($fonts.'/*.{woff,woff2,ttf,otf,eot}',GLOB_BRACE))throw new InvalidArgumentException('Missing Font Awesome fonts');
             foreach(glob($fonts.'/*')?:[] as $file)if(is_file($file))$resources[]='assets/fontawesome/webfonts/'.basename($file);
         }
-        return compact('info','sha','distribution','resources');
+        return compact('info','sha','distribution','resources') + ['app_icon'=>$manifest['resources']['app_icon']??null];
     }
 
     private function themePackage(string $project, array $assets): array

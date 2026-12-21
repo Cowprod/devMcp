@@ -106,6 +106,9 @@ final class ProjectCreationEndToEndTest extends TestCase
         foreach (SqlProjectConfiguration::DEFAULT_ACTIONS as $name) {
             $insert->execute([$name, json_encode($templates[$name], JSON_THROW_ON_ERROR)]);
         }
+        $this->db->exec("CREATE TABLE dm_theme(id TEXT,name TEXT,project TEXT,repository TEXT,preview TEXT,is_default INT);
+            INSERT INTO dm_theme VALUES ('blue','Blue','blue-theme','','',1);
+            CREATE TABLE dm_project_theme(project_id TEXT,theme_id TEXT,installed_sha TEXT);");
         $registry = ProjectRegistry::fromSql(new SqlProjectConfiguration($this->db));
         $audit = new AuditLogger($this->sandbox . '/audit.jsonl');
         $jobs = new JobManager($registry, new FileJobStore($this->sandbox . '/jobs'), new ArtifactService(), $audit);
@@ -318,15 +321,12 @@ final class ProjectCreationEndToEndTest extends TestCase
             INSERT INTO dm_machine VALUES ('m','Build Mac','active','macos','projects-v1:fixture');
             CREATE TABLE dm_machine_capability(machine_key TEXT,cordova_ios INT,cordova_android INT);
             INSERT INTO dm_machine_capability VALUES ('m',1,1);
-            CREATE TABLE dm_theme(id TEXT,name TEXT,project TEXT,repository TEXT,preview TEXT,is_default INT);
-            INSERT INTO dm_theme VALUES ('blue','Blue','blue-theme','','',1);
-            CREATE TABLE dm_project_theme(project_id TEXT,theme_id TEXT,installed_sha TEXT);
             CREATE TABLE dm_remote_project_job(id TEXT,machine_id TEXT,operation TEXT,state TEXT,finished_at TEXT,result_json TEXT)");
         $teams = [['name'=>'Example','id'=>'ABCDE12345'],['name'=>'Other','id'=>'ZZZZZ99999']];
         $this->db->prepare("INSERT INTO dm_remote_project_job VALUES ('j','m','ios_capabilities','succeeded',datetime('now'),?)")
             ->execute([json_encode(['data'=>['signing_teams'=>$teams]])]);
         $plan = $this->callMcp('project_plan',['name'=>'New App'])['result']['structuredContent'];
-        self::assertSame(['project_type'],array_keys($plan['questions']));
+        self::assertSame(['project_type','theme'],array_keys($plan['questions']));
         self::assertArrayNotHasKey('create_arguments',$plan);
         $ios = $this->tools->projectPlan('New App','ios');
         self::assertSame(['theme','team_id'],array_keys($ios['questions']));
@@ -336,7 +336,7 @@ final class ProjectCreationEndToEndTest extends TestCase
         self::assertSame('ready',$this->tools->projectPlan('New App','android',theme:'blue')['state']);
         self::assertSame('needs_input',$this->tools->projectCreate('new-app',confirmation:'CREATE_PROJECT',project_type:'ios',theme:'blue',team_id:'Unknown')['state']);
         $plan = $this->tools->projectPlan('New App','ios',theme:'Blue',team_id:'EXAMPLE');
-        self::assertSame(['project_id'=>'new-app','project_type'=>'ios','machine'=>'Build Mac','theme'=>'blue',
+        self::assertEquals(['project_id'=>'new-app','project_type'=>'ios','machine'=>'Build Mac','theme'=>'blue',
             'team_id'=>'ABCDE12345','confirmation'=>'CREATE_PROJECT'],$plan['create_arguments']);
         $this->db->exec('UPDATE dm_machine_capability SET cordova_android=0');
         self::assertSame('blocked',$this->tools->projectPlan('New App','android')['state']);
@@ -351,7 +351,15 @@ final class ProjectCreationEndToEndTest extends TestCase
         (new Process(['git','-c','user.name=Test','-c','user.email=test@example.com','commit','--allow-empty','-m','Initial'],$seed))->mustRun();
         (new Process(['git','push',$repo,'main'],$seed))->mustRun();
         (new Process(['git','symbolic-ref','HEAD','refs/heads/main'],$repo))->mustRun();
-        $plan = $this->tools->projectPlan('Bakery E2E','node');
+        $src = $this->sandbox.'/blue';
+        mkdir($src.'/public',0755,true);
+        file_put_contents($src.'/theme.json',json_encode(['id'=>'blue','distribution'=>'public','resources'=>['css'=>'bootstrap.min.css']]));
+        file_put_contents($src.'/public/bootstrap.min.css','body{color:blue}');
+        (new Process(['git','init','-b','main',$src]))->mustRun();
+        (new Process(['git','add','.'],$src))->mustRun();
+        (new Process(['git','-c','user.name=Test','-c','user.email=test@example.com','commit','-m','Blue'],$src))->mustRun();
+        $this->db->prepare("INSERT INTO dm_local_project_config VALUES ('blue-theme',?)")->execute([json_encode(['root'=>$src,'actions'=>[]])]);
+        $plan = $this->tools->projectPlan('Bakery E2E','node',theme:'blue');
         $created = $this->callMcp('project_create',$plan['create_arguments'])['result']['structuredContent'];
         self::assertSame('active',$created['state'],json_encode($created));
         self::assertSame(1,$this->githubCalls);
@@ -363,7 +371,10 @@ final class ProjectCreationEndToEndTest extends TestCase
     {
         $publisher = new \Cowprod\DevMcp\Project\ProjectTemplatePublisher();
         foreach (['html','node','php'] as $type) {
-            $plan = $this->tools->projectPlan('Bakery E2E',$type);
+            $missing = $this->tools->projectCreate('bakery-e2e',confirmation:'CREATE_PROJECT',project_type:$type);
+            self::assertSame(['theme'],array_keys($missing['questions']));
+            self::assertSame(0,$this->githubCalls);
+            $plan = $this->tools->projectPlan('Bakery E2E',$type,theme:'blue');
             self::assertSame('ready',$plan['state']);
             self::assertSame('local',$plan['create_arguments']['machine']);
             if ($type==='php') continue;
@@ -372,7 +383,10 @@ final class ProjectCreationEndToEndTest extends TestCase
             (new Process(['git','init','--bare',$root.'.git']))->mustRun();
             (new Process(['git','remote','add','origin',$root.'.git'],$root))->mustRun();
             (new Process(['git','-c','user.name=Test','-c','user.email=test@example.com','commit','--allow-empty','-m','Init'],$root))->mustRun();
-            $rev = $publisher->web($root,'bakery-e2e',$type);
+            file_put_contents($this->sandbox.'/bootstrap.min.css','body{color:blue}');
+            $rev = $publisher->web($root,'bakery-e2e',$type,['distribution'=>$this->sandbox,'sha'=>str_repeat('a',40),'resources'=>['bootstrap.min.css']]);
+            self::assertStringContainsString('devmcp-theme/current.css',file_get_contents($root.'/public/index.html'));
+            self::assertFileExists($root.'/public/devmcp-theme/current.css');
             self::assertSame($rev,trim((new Process(['git','rev-parse','main'],$root.'.git'))->mustRun()->getOutput()));
             self::assertFileExists($root.'/public/index.html');
             self::assertSame($type==='node',is_file($root.'/server.js'));

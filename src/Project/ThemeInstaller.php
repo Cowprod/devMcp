@@ -29,6 +29,12 @@ final class ThemeInstaller
         return $files;
     }
 
+    public static function validateDistribution(string $source,array $resources): void
+    {
+        if (!isset(self::resources($source,$resources)['bootstrap.min.css']))
+            throw new RuntimeException('Missing Bootstrap theme stylesheet');
+    }
+
     /** Package only the built assets, never npm scripts, credentials or theme source. */
     public static function bundle(string $source, array $resources, string $project, string $repository, string $sha): array
     {
@@ -150,11 +156,12 @@ final class ThemeInstaller
         $css = $root . '/' . $sha . '/bootstrap.min.css';
         if (is_link($css) || !is_file($css)) throw new RuntimeException('Missing installed Bootstrap CSS');
         $index = $destination . '/index.html';
+        if (!file_exists($index) && is_file($destination.'/index.php')) $index = $destination.'/top.php';
         if (!file_exists($index)) return ['page_linked'=>false,'html_changed'=>false,'css_changed'=>false];
         if (is_link($index) || !is_file($index)) throw new RuntimeException('Unsafe HTML entrypoint');
         $original = file_get_contents($index);
         if ($original === false) throw new RuntimeException('Cannot read HTML entrypoint');
-        $pattern = '~<link\b[^>]*\bhref\s*=\s*(["\x27])devmcp-theme/current\.css(?:\?v=[a-f0-9]{40})?\1~i';
+        $pattern = '~<link\b[^>]*\bhref\s*=\s*(["\x27])/?devmcp-theme/current\.css(?:\?v=[a-f0-9]{40})?\1~i';
         if (!preg_match($pattern, $original)) return ['page_linked'=>false,'html_changed'=>false,'css_changed'=>false];
         $entrypoint = $root . '/current.css';
         if (is_link($entrypoint) || (file_exists($entrypoint) && !is_file($entrypoint)))
