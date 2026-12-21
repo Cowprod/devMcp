@@ -146,6 +146,66 @@ final class RemoteProjectQueue
         return ['job_id' => $id, 'project' => $project, 'action' => $operation, 'target' => 'remote', 'status' => 'queued'];
     }
 
+    /** The supervisor's update channel is independent of the serial project worker. */
+    private function activeJob(string $machine, bool $lock = false): ?string
+    {
+        $sql = "SELECT id FROM dm_remote_project_job WHERE machine_id=? AND state='claimed'
+            AND operation<>'agent_update' AND expires_at>UTC_TIMESTAMP(6) ORDER BY created_at,id LIMIT 1";
+        $q = $this->db->prepare($sql.($lock ? ' FOR UPDATE' : ''));
+        $q->execute([$machine]);
+        return $q->fetchColumn() ?: null;
+    }
+
+    private function queueDiagnostic(string $id, string $state, string $operation): array
+    {
+        $q = $this->db->prepare('SELECT machine_id,expires_at FROM dm_remote_project_job WHERE id=?');
+        $q->execute([$id]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$row) return [];
+        $blocker = $state === 'queued' && $operation !== 'agent_update'
+            ? $this->activeJob($row['machine_id']) : null;
+        return ['reason'=>match ($state) {
+            'expired'=>'QUEUE_EXPIRED_UNCLAIMED',
+            'preparing'=>'PREPARING_SOURCE',
+            default=>$blocker === null ? 'WAITING_FOR_AGENT' : 'AGENT_BUSY',
+        }, 'blocking_job_id'=>$blocker, 'deadline_paused'=>$blocker !== null,
+            'expires_at'=>$blocker === null ? $row['expires_at'] : null];
+    }
+
+    /**
+     * Only the terminal transition credits other projects. A retried receipt is
+     * idempotent and a heartbeat never has to rewrite the whole waiting queue.
+     */
+    private function creditWorkerTime(string $machine, array $job, ?CowprodRegistryHistory $history): void
+    {
+        if ($job['operation'] === 'agent_update' || !$job['claimed_at']) return;
+        $stored = json_decode($job['result_json'] ?? '{}', true, 32, JSON_THROW_ON_ERROR);
+        // Mobile heartbeats move claimed_at but preserve the initial claim here.
+        $start = $stored['progress']['started_at'] ?? $job['claimed_at'];
+        $now = $this->db->query('SELECT UTC_TIMESTAMP(6)')->fetchColumn();
+        // A late receipt must not turn an offline period into working time.
+        $end = $job['expires_at'] >= $now ? $now : $job['claimed_at'];
+        if ($end <= $start) return;
+
+        $sql = "SELECT id,created_at,expires_at FROM dm_remote_project_job
+            WHERE machine_id=? AND state='queued' AND operation<>'agent_update'
+            AND expires_at>? AND created_at<? ORDER BY id";
+        $q = $this->db->prepare($sql.($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite' ? '' : ' FOR UPDATE'));
+        $q->execute([$machine,$start,$end]);
+        $update = $this->db->prepare("UPDATE dm_remote_project_job SET expires_at=? WHERE id=? AND state='queued'");
+        $utc = new \DateTimeZone('UTC');
+        $until = new \DateTimeImmutable($end, $utc);
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $waiting) {
+            $deadline = new \DateTimeImmutable($waiting['expires_at'], $utc);
+            // Preparation has its own budget. Credit only overlapping queue time.
+            $from = max(new \DateTimeImmutable(max($start, $waiting['created_at']), $utc),
+                $deadline->modify('-10 minutes'));
+            if ($from >= $until) continue;
+            $history?->archiver('dm_remote_project_job', $waiting['id']);
+            $update->execute([$deadline->add($from->diff($until))->format('Y-m-d H:i:s.u'), $waiting['id']]);
+        }
+    }
+
     public function status(string $id): ?array
     {
         if (!$this->hasSchema()) {
@@ -172,6 +232,8 @@ final class RemoteProjectQueue
             'stalled' => $r['state']==='claimed'&&$age!==null&&$age>120,
             'cancel_requested' => $cancel!==null,'cancellation'=>$cancel,
             'progress' => $progress,
+            'queue' => $claimedAt === null && in_array($r['state'],['queued','preparing','expired'],true)
+                ? $this->queueDiagnostic($id,$r['state'],$r['operation']) : null,
             'result' => in_array($r['state'],['preparing','queued','claimed'],true)?null:$stored];
     }
 
@@ -254,7 +316,7 @@ final class RemoteProjectQueue
         $this->db->beginTransaction();
         try{
             $suffix=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' FOR UPDATE';
-            $q=$this->db->prepare('SELECT state,result_json,expires_at FROM dm_remote_project_job WHERE id=? AND machine_id=?'.$suffix);
+            $q=$this->db->prepare('SELECT state,result_json,expires_at,operation,claimed_at FROM dm_remote_project_job WHERE id=? AND machine_id=?'.$suffix);
             $q->execute([$id,$machine]);$row=$q->fetch(PDO::FETCH_ASSOC);
             if(!is_array($row))throw new RuntimeException('Unknown controlled job');
             $target=$receipt['reason']==='cancelled'?'cancelled':'expired';
@@ -270,6 +332,7 @@ final class RemoteProjectQueue
                 throw new RuntimeException('Watchdog safety interval has not elapsed');
             $history=CowprodRegistryHistory::configured($this->db,$this->catalogueConfig,'agent:'.$machine);
             $history?->archiver('dm_remote_project_job',$id);
+            $this->creditWorkerTime($machine,$row,$history);
             $result=json_encode(['ok'=>false,'cancelled'=>$target==='cancelled',
                 'error'=>$target==='cancelled'?'Agent confirmed process termination':'Agent watchdog terminated an expired job',
                 'progress'=>$stored['progress']??null],JSON_THROW_ON_ERROR);
@@ -283,6 +346,11 @@ final class RemoteProjectQueue
     {
         $this->db->beginTransaction();
         try {
+            // A duplicate project poll cannot age out the serial worker's queue.
+            if ($this->activeJob($machine, true) !== null) {
+                $this->db->commit();
+                return null;
+            }
             // Late jobs from an older central process retain their exact project+machine binding.
             $history = CowprodRegistryHistory::configured($this->db,$this->catalogueConfig,'agent:'.$machine);
             if ($history !== null) {
@@ -302,7 +370,8 @@ final class RemoteProjectQueue
             $r = $q->fetch(PDO::FETCH_ASSOC);
             if ($r !== false) {
                 $history?->archiver('dm_remote_project_job',$r['id']);
-                $this->db->prepare("UPDATE dm_remote_project_job SET state='claimed',claimed_at=UTC_TIMESTAMP(6) WHERE id=? AND state='queued'")->execute([$r['id']]);
+                $this->db->prepare("UPDATE dm_remote_project_job SET state='claimed',claimed_at=UTC_TIMESTAMP(6),
+                    expires_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE) WHERE id=? AND state='queued'")->execute([$r['id']]);
             }
             $this->db->commit();
             return $r === false ? null : json_decode($r['request_json'], true, 32, JSON_THROW_ON_ERROR);
@@ -316,7 +385,7 @@ final class RemoteProjectQueue
     {
         $this->db->beginTransaction();
         try {
-            $q = $this->db->prepare('SELECT project_id,deployment_id,operation,state,result_json,request_json FROM dm_remote_project_job WHERE id=? AND machine_id=? FOR UPDATE');
+            $q = $this->db->prepare('SELECT project_id,deployment_id,operation,state,claimed_at,expires_at,result_json,request_json FROM dm_remote_project_job WHERE id=? AND machine_id=? FOR UPDATE');
             $q->execute([$id, $machine]);
             $r = $q->fetch(PDO::FETCH_ASSOC);
             if ($r === false) {
@@ -405,6 +474,7 @@ final class RemoteProjectQueue
                 }
             }
             $history?->archiver('dm_remote_project_job',$id);
+            $this->creditWorkerTime($machine,$r,$history);
             $this->db->prepare('UPDATE dm_remote_project_job SET state=?,result_json=?,finished_at=UTC_TIMESTAMP(6) WHERE id=?')
                 ->execute([($result['ok'] ?? false) === true ? 'succeeded' : 'failed', json_encode($result, JSON_THROW_ON_ERROR), $id]);
             $this->db->commit();

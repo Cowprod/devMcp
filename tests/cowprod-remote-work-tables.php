@@ -94,6 +94,23 @@ try {
     verifier((int)$db->query("SELECT COUNT(*) FROM T_REMOTEHOSTINGJOB WHERE RHJ_N_MID IS NOT NULL
         AND RHJ_CH_REQUEST_JSON='{}'")->fetchColumn() === 1, 'Historical hosting proof excluded');
 
+    // A long project task occupies the worker while its supervisor keeps polling.
+    $busy = bin2hex(random_bytes(16));
+    $waiting = bin2hex(random_bytes(16));
+    $db->exec("INSERT INTO dm_remote_project_job
+        (id,project_id,machine_id,deployment_id,operation,request_json,state,created_at,claimed_at,expires_at,result_json)
+        VALUES ('$busy','demo','$machine','$id','ios_build','{}','claimed',UTC_TIMESTAMP(6)-INTERVAL 12 MINUTE,
+            UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)+INTERVAL 10 MINUTE,
+            JSON_OBJECT('progress',JSON_OBJECT('started_at',UTC_TIMESTAMP(6)-INTERVAL 12 MINUTE))),
+        ('$waiting','demo','$machine','$id','read',JSON_OBJECT('id','$waiting'),'queued',
+            UTC_TIMESTAMP(6)-INTERVAL 11 MINUTE,NULL,UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE,NULL)");
+    $queue->finish($machine,$busy,['ok'=>false,'error'=>'fixture']);
+    verifier($queue->claim($machine)['id'] === $waiting, 'Waiting task survives an unrelated failed operation');
+    verifier((int)$db->query("SELECT COUNT(*) FROM T_REMOTEPROJECTJOB WHERE RPJ_N_MID IS NOT NULL
+        AND RPJ_CH_ID='$waiting' AND RPJ_CH_SUPPRESSION='agent:$machine' AND RPJ_CH_REQUEST_JSON='{}'")->fetchColumn() === 2,
+        'Queue credit and claim are signed and redact the historical payload');
+    $expected['dm_remote_project_job'] += 2;
+
     verifier($migration->retour() === $expected && $migration->verifier() === $expected, 'Rollback preserves active data');
     verifier((new RemoteProjectQueue($db))->status($job)['status'] === 'succeeded', 'Results readable after rollback');
     echo 'Tables de travail distant OK sur '.$db->getAttribute(PDO::ATTR_SERVER_VERSION).PHP_EOL;

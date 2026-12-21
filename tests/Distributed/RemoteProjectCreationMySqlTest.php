@@ -183,6 +183,62 @@ final class RemoteProjectCreationMySqlTest extends TestCase
 
     }
 
+    public function testBusyAgentDoesNotConsumeAnotherProjectsQueueBudget(): void
+    {
+        $machine = $this->machine;
+        $project = $this->project;
+        $deployment = bin2hex(random_bytes(16));
+        $this->db->exec("INSERT INTO dm_project (id,description) VALUES ('$project','Fixture');
+            INSERT INTO dm_deployment (id,machine_id,project_id,workspace_path,enabled)
+                VALUES ('$deployment','$machine','$project','/srv/$project',1);
+            INSERT INTO dm_remote_project (project_id,deployment_id,machine_id,repository,workspace_path,ready)
+                VALUES ('$project','$deployment','$machine','Cowprod/$project','/srv/$project',1)");
+        $queue = new RemoteProjectQueue($this->db);
+        $start = $this->db->query("SELECT UTC_TIMESTAMP(6) - INTERVAL 12 MINUTE")->fetchColumn();
+        $busy = bin2hex(random_bytes(16));
+        $this->db->prepare("INSERT INTO dm_remote_project_job
+            (id,project_id,machine_id,operation,request_json,state,created_at,claimed_at,expires_at,result_json)
+            VALUES (?, 'other-app',?,'ios_build','{}','claimed',?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)+INTERVAL 10 MINUTE,?)")
+            ->execute([$busy,$machine,$start,json_encode(['progress'=>['started_at'=>$start,'stage'=>'uploading-artifact']])]);
+        try {
+            $jobs = [];
+            foreach (['ios_capabilities','sync','theme_install','agent_update','read','stat'] as $index=>$operation) {
+                $id = $jobs[$operation] = $queue->enqueue($project,$operation,[])['job_id'];
+                $age = [670,660,650,650,1400,800][$index];
+                $this->db->exec("UPDATE dm_remote_project_job SET created_at=UTC_TIMESTAMP(6)-INTERVAL $age SECOND,
+                    expires_at=created_at+INTERVAL 10 MINUTE WHERE id='$id'");
+            }
+            $status = $queue->status($jobs['sync']);
+            self::assertSame('AGENT_BUSY',$status['queue']['reason']);
+            self::assertSame($busy,$status['queue']['blocking_job_id']);
+            self::assertTrue($status['queue']['deadline_paused']);
+            self::assertNull($status['queue']['expires_at']);
+            self::assertNull($queue->claim($machine));
+            self::assertSame('queued',$queue->status($jobs['sync'])['status']);
+            $queue->finish($machine,$busy,['ok'=>true]);
+            $before = $queue->status($jobs['sync'])['queue']['expires_at'];
+            $queue->finish($machine,$busy,['ok'=>true]);
+            self::assertSame($before,$queue->status($jobs['sync'])['queue']['expires_at']);
+            $remaining = fn($id) => (int)$this->db->query("SELECT TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(6),expires_at)
+                FROM dm_remote_project_job WHERE id='$id'")->fetchColumn();
+            self::assertEqualsWithDelta(600,$remaining($jobs['sync']),5);
+            self::assertEqualsWithDelta(520,$remaining($jobs['stat']),5);
+            foreach (['stat','ios_capabilities','sync','theme_install'] as $operation) {
+                $next = $queue->claim($machine);
+                self::assertSame($jobs[$operation],$next['id']);
+                self::assertEqualsWithDelta(600,$remaining($next['id']),5);
+                $queue->finish($machine,$next['id'],['ok'=>false,'error'=>'fixture']);
+            }
+            foreach (['read','agent_update'] as $expired) {
+                $status = $queue->status($jobs[$expired]);
+                self::assertSame('expired',$status['status']);
+                self::assertSame('QUEUE_EXPIRED_UNCLAIMED',$status['queue']['reason']);
+            }
+        } finally {
+            $this->db->prepare('DELETE FROM dm_remote_project_job WHERE id=?')->execute([$busy]);
+        }
+    }
+
     public function testOldEnrollmentOnlyAgentIsRejectedBeforeAnyRepositoryCreation(): void
     {
         $this->db->prepare('UPDATE dm_machine SET agent_version=NULL WHERE id=?')->execute([$this->machine]);

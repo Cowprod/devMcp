@@ -50,6 +50,28 @@ final class MultiDeploymentMySqlTest extends TestCase
             'configuration_revision'=>1,'project_id'=>$this->project,'repository'=>'Cowprod/'.$this->project,'workspace_path'=>$instance['workspace_path'],
             'workspace_created'=>true,'revision'=>$this->revision,'active_revision'=>null,'instance_checked_at_utc'=>gmdate('Y-m-d\TH:i:s\Z')]]);
     }
+    public function testQueueBudgetStartsAfterPreparationAndIsIsolatedPerAgent(): void
+    {
+        $a = $this->register(0);
+        $b = $this->register(1);
+        $first = $this->service->start($a['deployment_id'],'create',$this->revision);
+        $second = $this->service->start($b['deployment_id'],'create',$this->revision);
+        $queue = new RemoteProjectQueue($this->db);
+        self::assertSame('PREPARING_SOURCE',$queue->status($second['job_id'])['queue']['reason']);
+        $this->db->prepare("UPDATE dm_remote_project_job SET expires_at=UTC_TIMESTAMP(6)+INTERVAL 1 MINUTE WHERE id=?")
+            ->execute([$second['job_id']]);
+        self::assertTrue($this->service->prepareNext());
+        self::assertTrue($this->service->prepareNext());
+        $claimed = $queue->claim($this->machines[0]);
+        self::assertSame($first['job_id'],$claimed['id']);
+        $waiting = $queue->status($second['job_id'])['queue'];
+        self::assertSame('WAITING_FOR_AGENT',$waiting['reason']);
+        self::assertFalse($waiting['deadline_paused']);
+        self::assertGreaterThan(time()+500,strtotime($waiting['expires_at'].' UTC'));
+        $this->finishCreate($a,$claimed);
+        self::assertSame($waiting,$queue->status($second['job_id'])['queue']);
+    }
+
     public function testTwoInstancesPrepareFromOneRepositoryAndJobsCannotCrossMachines():void
     {
         $a=$this->register(0);$b=$this->register(1);

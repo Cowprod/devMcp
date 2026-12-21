@@ -55,6 +55,27 @@ final class RemoteJobControlTest extends TestCase
         self::assertTrue($queue->status($id)['result']['cancelled']);
         $queue->confirmStop(str_repeat('a',32),$id,['stopped'=>true,'reason'=>'cancelled']);
     }
+    public function testConfirmedStopCreditsOnlyTheObservedBusyInterval(): void
+    {
+        $db = $this->db();
+        $machine = str_repeat('a',32);
+        $busy = str_repeat('b',32);
+        $waiting = str_repeat('c',32);
+        $now = time();
+        $this->insert($db,$busy,'claimed','ios_build',gmdate('Y-m-d H:i:s',$now-700));
+        $this->insert($db,$waiting,'queued','sync',gmdate('Y-m-d H:i:s',$now-1200));
+        $db->prepare('UPDATE dm_remote_project_job SET created_at=?,claimed_at=?,result_json=? WHERE id=?')
+            ->execute([gmdate('Y-m-d H:i:s',$now-2000),gmdate('Y-m-d H:i:s',$now-1300),
+                json_encode(['progress'=>['started_at'=>gmdate('Y-m-d H:i:s',$now-2000)]]),$busy]);
+        $db->prepare('UPDATE dm_remote_project_job SET created_at=? WHERE id=?')
+            ->execute([gmdate('Y-m-d H:i:s',$now-1800),$waiting]);
+        $queue = new RemoteProjectQueue($db);
+        $queue->confirmStop($machine,$busy,['stopped'=>true,'reason'=>'expired']);
+        $deadline = $queue->status($waiting)['queue']['expires_at'];
+        self::assertSame($now-700,strtotime($deadline.' UTC'));
+        self::assertSame('expired',$queue->status($busy)['status']);
+    }
+
     public function testWatchdogRequiresSecondExpiredLeaseWindow(): void
     {
         $db=$this->db();

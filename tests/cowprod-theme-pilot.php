@@ -123,7 +123,7 @@ try
     verifier($oCatalogue->info('aurore')['projects'] === [], 'réinscription sans ancienne affectation');
     $oDb->exec("CREATE TEMPORARY TABLE dm_remote_project_job (id VARCHAR(32), machine_id VARCHAR(32),
         project_id VARCHAR(64), deployment_id VARCHAR(32), operation VARCHAR(32), state VARCHAR(32),
-        request_json TEXT, result_json TEXT, finished_at DATETIME(6))");
+        request_json TEXT, result_json TEXT, finished_at DATETIME(6), claimed_at DATETIME(6), expires_at DATETIME(6))");
     $oQueue = new \Cowprod\DevMcp\Project\RemoteProjectQueue($oDb, catalogueConfig: $aConfig);
     $oCatalogue->select('test-remote', 'aurore');
     $aRequest = ['theme_id'=>'aurore','package'=>['revision'=>$sSha],
@@ -131,7 +131,7 @@ try
     $aResult = ['ok'=>true,'data'=>['theme_id'=>'aurore','installed_sha'=>$sSha,
         'deployment_id'=>'dep','project_id'=>'test-remote']];
     foreach (['wrong','stale','valid'] as $sJob) {
-        $oDb->prepare("INSERT INTO dm_remote_project_job VALUES (?, 'mini','test-remote','dep','theme_install','claimed',?,NULL,NULL)")
+        $oDb->prepare("INSERT INTO dm_remote_project_job VALUES (?, 'mini','test-remote','dep','theme_install','claimed',?,NULL,NULL,NULL,NULL)")
             ->execute([$sJob,json_encode($aRequest,JSON_THROW_ON_ERROR)]);
         if ($sJob === 'stale')
             $oCatalogue->select('test-remote','quartz');

@@ -130,7 +130,7 @@ final class DeploymentService
             $request['package']=(new RemoteProjectSource($this->sourceRoot))->snapshot($row['project_id'],$request['source']['repository'],$request['source']['revision'],
                 external: RemoteProjectPackage::externalWorkspace($request['workspace_path']));
             unset($request['source']);
-            $this->modifierPreparation("request_json=?,state='queued'",[json_encode($request,JSON_THROW_ON_ERROR)],
+            $this->modifierPreparation("request_json=?,state='queued',expires_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE)",[json_encode($request,JSON_THROW_ON_ERROR)],
                 "id=? AND state='preparing' AND expires_at>UTC_TIMESTAMP(6)",[$row['id']]);
         } catch (\Throwable $e) {
             $result = json_encode(['ok'=>false,'code'=>'SOURCE_PREPARATION_FAILED',

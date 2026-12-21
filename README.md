@@ -69,6 +69,15 @@ Voir docs/DEPLOIEMENT-VM.md.
 - job_output
 - job_cancel
 
+Pour les tâches de projet distantes, `job_status.queue` explique l’attente avant prise en charge.
+
+- `PREPARING_SOURCE` indique que le serveur prépare les sources.
+- `WAITING_FOR_AGENT` indique que la file attend une interrogation de l’agent. L’échéance `expires_at` est en UTC.
+- `AGENT_BUSY` indique que le même agent exécute déjà `blocking_job_id`. Pendant cette occupation, `deadline_paused` vaut `true` et `expires_at` est temporairement nul.
+- `QUEUE_EXPIRED_UNCLAIMED` signifie que la tâche a expiré avant toute prise en charge. La cause historique ne peut pas toujours être reconstituée.
+
+La préparation, l’attente en file et l’exécution ont des échéances distinctes. À la fin du travail en cours, le serveur restitue uniquement le temps d’attente qui coïncide avec son exécution sur la même machine. Une confirmation tardive après expiration du bail ne couvre que la période allant jusqu’au dernier signe d’activité. La file conserve son ordre et les tâches déjà expirées restent terminales. Le canal de mise à jour de l’agent fonctionne indépendamment.
+
 ### Artefacts
 
 - artifact_list
