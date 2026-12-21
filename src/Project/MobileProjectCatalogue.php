@@ -87,6 +87,8 @@ final class MobileProjectCatalogue
 
     private function remoteSources(): array
     {
+        // Theme packages point to a different Git repository. Only project source
+        // operations and builds can identify mobile declarations in this mirror.
         // A request can contain a large build package. Read the metadata first
         // and inspect package JSON only until the newest revision is found.
         $jobs=$this->db->query("SELECT dm_remote_project_job.id, dm_remote_project_job.project_id,
@@ -94,6 +96,8 @@ final class MobileProjectCatalogue
             FROM dm_remote_project_job
             JOIN dm_remote_project ON dm_remote_project.project_id=dm_remote_project_job.project_id
                 AND dm_remote_project.machine_id=dm_remote_project_job.machine_id
+            WHERE dm_remote_project_job.operation IN ('create','sync','deploy','ios_build','android_build')
+                AND dm_remote_project_job.state <> 'expired'
             ORDER BY dm_remote_project_job.project_id, dm_remote_project_job.created_at DESC, dm_remote_project_job.id DESC")
             ->fetchAll(PDO::FETCH_ASSOC);
         $select="SELECT JSON_UNQUOTE(JSON_EXTRACT(request_json,'$.package.revision')) AS revision
@@ -125,12 +129,17 @@ final class MobileProjectCatalogue
         if($remote){
             $root=$this->sourceRoot.'/'.$project;
             if($revision===null||!preg_match('/^[a-f0-9]{40}$/D',$revision)||is_link($root)||realpath($root)!==$root)return $result;
-            $tree=$this->git($root,['ls-tree','-r','-z',$revision,'--','.devmcp/ios.json','.devmcp/android.json']);
-            $files=[];
-            foreach(explode("\0",rtrim($tree,"\0")) as $entry){
-                if($entry==='')continue;
-                if(!preg_match('~^100(?:644|755) blob ([a-f0-9]{40})\t([.]devmcp/(ios|android)[.]json)$~D',$entry,$match))throw new RuntimeException('Invalid mobile declaration tree');
-                $files[$match[3]]=$this->git($root,['cat-file','blob',$match[1]]);
+            try {
+                $tree=$this->git($root,['ls-tree','-r','-z',$revision,'--','.devmcp/ios.json','.devmcp/android.json']);
+                $files=[];
+                foreach(explode("\0",rtrim($tree,"\0")) as $entry){
+                    if($entry==='')continue;
+                    if(!preg_match('~^100(?:644|755) blob ([a-f0-9]{40})\t([.]devmcp/(ios|android)[.]json)$~D',$entry,$match))throw new RuntimeException('Invalid mobile declaration tree');
+                    $files[$match[3]]=$this->git($root,['cat-file','blob',$match[1]]);
+                }
+            } catch (\Symfony\Component\Process\Exception\ProcessFailedException|\Symfony\Component\Process\Exception\ProcessTimedOutException $error) {
+                error_log('devmcp mobile catalogue: source unavailable for '.$project.' at '.$revision);
+                return $result;
             }
         }else{
             $registry=$this->projects->all();if(!isset($registry[$project]))return $result;

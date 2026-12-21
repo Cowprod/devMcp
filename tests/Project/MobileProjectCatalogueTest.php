@@ -41,6 +41,32 @@ final class MobileProjectCatalogueTest extends TestCase
         return new MobileProjectCatalogue($this->db,ProjectRegistry::fromConfig(['projects'=>[]]),$this->jobs,$this->root.'/sources','https://192.168.194.189','/not-used',static fn($artifacts)=>array_fill_keys(array_keys($artifacts),$availability));
     }
     private function inventory():array{return [['id'=>'counter','machine'=>'Mini','target'=>'remote','url'=>'http://192.168.194.244:15056']];}
+    public function testThemeAndExpiredSyncDoNotReplaceProjectRevision(): void
+    {
+        $create = $this->job(1,'ios','succeeded');
+        $this->db->exec("UPDATE dm_remote_project_job SET operation='create' WHERE id='$create'");
+        $other = json_encode(['package'=>['revision'=>str_repeat('f',40)]]);
+        foreach (['sync','theme_install','theme_install'] as $index=>$operation) {
+            $id = $this->job($index+2,'ios',$index === 2 ? 'succeeded' : 'expired');
+            $this->db->prepare('UPDATE dm_remote_project_job SET operation=?, request_json=? WHERE id=?')
+                ->execute([$operation,$other,$id]);
+        }
+        $row = $this->catalogue()->enrich($this->inventory())[0];
+        self::assertTrue($row['mobile_configuration']['known']);
+        self::assertSame($this->revision,$row['mobile_configuration']['revision']);
+    }
+
+    public function testMissingGitObjectDoesNotDisableTheWholeCatalogue(): void
+    {
+        $id = $this->job(1,'ios','queued');
+        $this->db->prepare('UPDATE dm_remote_project_job SET request_json=? WHERE id=?')
+            ->execute([json_encode(['package'=>['revision'=>str_repeat('f',40)]]),$id]);
+        $rows = $this->catalogue()->enrich([...$this->inventory(),['id'=>'other','target'=>'remote']]);
+        self::assertCount(2,$rows);
+        self::assertFalse($rows[0]['mobile_configuration']['known']);
+        self::assertNull($rows[0]['platforms']['ios']);
+    }
+
     public function testExistingMiniBuildsExposePlatformsVersionsAndOnlyAvailableDownloads():void
     {
         $ios=$this->job(1,'ios','succeeded');$android=$this->job(2,'android','succeeded');
