@@ -401,7 +401,15 @@ final class RemoteTools
         throw new ToolCallException(json_encode(['code'=>$code,'message'=>$message]+$details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
-    private function signingTeams(string $machine): array
+    public function mobileMachines(string $type): array
+    {
+        $capability = $type==='ios' ? 'cordova_ios' : 'cordova_android';
+        return $this->db->query("SELECT id,name FROM dm_machine JOIN dm_machine_capability ON machine_key=dm_machine.id
+            WHERE $capability=1 AND status='active'
+            AND os_family='macos' AND agent_version LIKE 'projects-v1:%' ORDER BY name,id")->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function signingTeams(string $machine): array
     {
         $query = $this->db->prepare("SELECT result_json,finished_at FROM dm_remote_project_job WHERE machine_id=? AND operation='ios_capabilities' AND state='succeeded' ORDER BY finished_at DESC,id DESC LIMIT 1");
         $query->execute([$machine]);

@@ -129,7 +129,8 @@ final class ServerFactory
                 'project_id' => ['type' => 'string', 'maxLength' => 64],
                 'description' => ['type' => 'string', 'maxLength' => 255],
                 'machine' => ['type' => 'string', 'description' => 'local par défaut, ou nom/ID d’une machine équipée de l’agent projets.'],
-                'project_type' => ['type' => 'string', 'enum' => ['generic', 'php','cordova']],
+                'project_type' => ['type' => 'string', 'enum' => ['generic','cordova',...ProjectTools::GUIDED_TYPES]],
+                'team_id'=>['type'=>'string','description'=>'Team Apple choisie pour iOS, identifiant ou nom unique.'],
                 'theme' => ['type'=>'string','description'=>'Charte Cordova du catalogue. Par défaut, la charte désignée par le catalogue.'],
                 'template_sha' => ['type' => 'string', 'pattern' => '^[a-f0-9]{40}$', 'description' => 'Révision optionnelle du modèle PHP ou Cordova. Sinon la révision du modèle présent sur le serveur.'],
                 'confirmation' => ['type' => 'string', 'enum' => ['CREATE_PROJECT']],
@@ -169,6 +170,7 @@ final class ServerFactory
             'commit'=>['type'=>['string','null'],'pattern'=>'^[a-f0-9]{40}$'],'runtime'=>['type'=>['string','null'],'enum'=>['static','php','node',null]]],
             'required'=>['deployment_id','action'],'additionalProperties'=>false];
         $builder = Server::builder()
+            ->setInstructions('Pour tout nouveau projet, commencer par project_plan avec le nom et les choix connus. Poser uniquement les questions retournées. Ne jamais inventer la Team Apple. Résumer puis appeler project_create après accord.')
             ->setServerInfo(
                 'devMcp',
                 '0.6.0',
@@ -277,9 +279,17 @@ final class ServerFactory
             ->addTool([$tools,'templateApply'],'template_apply',description:'Initialise un projet propre avec le modèle sélectionné à un SHA exact. Pour PHP, valide le socle Cowprod et ses conventions avant publication.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:false),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string'],'sha'=>['type'=>'string']],'required'=>['project','sha'],'additionalProperties'=>false])
             ->addTool([$tools,'themePublish'],'theme_publish',description:'Workspace local uniquement. Publie les ressources installées dans Git. Pour un projet distant seul, attendre la réussite de theme_install.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:false),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string']],'required'=>['project'],'additionalProperties'=>false])
             ->addTool([$tools, 'projectList'], 'project_list', description: 'Liste les projets accessibles.')
+            ->addTool([$tools,'projectPlan'],'project_plan',
+                description:'Premier appel pour créer un projet, même avec seulement son nom. Conserver les choix déjà exprimés, poser ensemble les seules questions manquantes puis rappeler cet outil. Si ready, présenter le résumé avant toute création.',
+                annotations:new ToolAnnotations(readOnlyHint:true),
+                inputSchema:['type'=>'object','required'=>['name'],'additionalProperties'=>false,'properties'=>[
+                    'name'=>['type'=>'string','maxLength'=>120],
+                    'project_type'=>['type'=>'string','enum'=>ProjectTools::GUIDED_TYPES],
+                    'machine'=>['type'=>'string'],'theme'=>['type'=>'string'],'team_id'=>['type'=>'string'],
+                ]])
             ->addTool(
                 [$tools, 'projectCreate'], 'project_create',
-                description: 'Créer avec project_id, project_type, machine, confirmation=CREATE_PROJECT et éventuellement theme. Cordova initialise le modèle par défaut et la charte. Sur Mac, attendre job_status du provisionnement puis de result.data.theme_job.job_id avant de compiler.',
+                description: 'Appeler project_plan en premier. Après accord, utiliser ses create_arguments. Ne pas utiliser generic pour remplacer un type manquant. Cordova initialise le modèle par défaut et la charte. Sur Mac, attendre job_status du provisionnement puis de result.data.theme_job.job_id avant de compiler.',
                 inputSchema: $projectCreateSchema,
             )
             ->addTool(

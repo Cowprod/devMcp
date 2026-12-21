@@ -10,7 +10,7 @@ use Symfony\Component\Process\Process;
 final class ProjectTemplatePublisher
 {
     /** Only the newly created repository is seeded, without a second registered workspace. */
-    public function initializeRemote(string $source, string $repository, string $sha, string $project): string
+    public function initializeRemote(string $source, string $repository, string $sha, string $project, ?string $team=null, string $type='cordova'): string
     {
         RemoteProjectPackage::projectId($project);
         if ($repository !== 'Cowprod/'.$project) throw new InvalidArgumentException('Unexpected new repository');
@@ -18,7 +18,8 @@ final class ProjectTemplatePublisher
         if (!mkdir($root,0700)) throw new RuntimeException('Cannot stage Cordova template');
         try {
             $clone = (new LocalWorkspaceProvisioner($root))->provision($project,$repository);
-            return $this->apply($source,$clone['workspace_path'],$sha,$project);
+            if (in_array($type,['html','node'],true)) return $this->web($clone['workspace_path'],$project,$type);
+            return $this->apply($source,$clone['workspace_path'],$sha,$project,'cordova',$team);
         } finally {
             $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
             foreach ($iterator as $file) {
@@ -29,7 +30,38 @@ final class ProjectTemplatePublisher
         }
     }
 
-    public function apply(string $source,string $target,string $sha,string $project,string $type="cordova"): string
+    public function web(string $target,string $project,string $type): string
+    {
+        $target = $this->canonical($target);
+        if (!preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D',$project) || !in_array($type,['html','node'],true)
+            || $this->git($target,['status','--porcelain'])!=='' || $this->git($target,['rev-parse','--abbrev-ref','HEAD'])!=='main')
+            throw new RuntimeException('Invalid web project or dirty target');
+        $files = ['public/index.html'=>"<!doctype html>\n<html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>$project</title></head><body><main><h1>$project</h1></main></body></html>\n"];
+        if ($type==='node') {
+            $files['package.json'] = json_encode(['name'=>$project,'private'=>true,'scripts'=>['start'=>'node server.js']],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR)."\n";
+            $files['server.js'] = <<<'JS'
+const { createServer } = require('node:http');
+const { readFileSync } = require('node:fs');
+const page = readFileSync(__dirname + '/public/index.html');
+createServer((req, res) => {
+  if (req.url !== '/') return res.writeHead(404).end();
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(page);
+}).listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1');
+JS;
+        }
+        if (!mkdir($target.'/public',0755)) throw new RuntimeException('Cannot initialize public directory');
+        foreach ($files as $path=>$content) {
+            $stream = fopen($target.'/'.$path,'xb');
+            if (!$stream) throw new RuntimeException('Web target occupied');
+            try {
+                if (fwrite($stream,$content)!==strlen($content)) throw new RuntimeException('Incomplete web template');
+            } finally { fclose($stream); }
+        }
+        return $this->publish($target,array_keys($files),$type);
+    }
+
+    public function apply(string $source,string $target,string $sha,string $project,string $type="cordova",?string $team=null): string
     {
         if(!preg_match('/^[a-f0-9]{40}$/D',$sha) || !preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D',$project))
             throw new InvalidArgumentException('Invalid template revision or project');
@@ -65,10 +97,17 @@ final class ProjectTemplatePublisher
         if($type==='cordova' && (!in_array('config.xml',$paths,true) || !in_array('package.json',$paths,true)
             || !in_array('package-lock.json',$paths,true) || !in_array('public/index.html',$paths,true)))
             throw new RuntimeException('Template is not a complete Cordova source');
+        if ($team!==null && (!preg_match('/^[A-Z0-9]{10}$/D',$team) || !in_array('.devmcp/ios.json',$paths,true)))
+            throw new RuntimeException('Invalid Apple team or missing iOS configuration');
         $slug=str_replace('-','',$project);
         foreach($paths as $name){
             $content=$this->git($source,['show',$sha.':'.$name],true);
-            if($type==='cordova' && $name==='config.xml'){
+            if ($team!==null && $name==='.devmcp/ios.json') {
+                $ios = json_decode($content,true,32,JSON_THROW_ON_ERROR);
+                if (($ios['kind']??null)!=='cordova') throw new RuntimeException('Invalid Cordova iOS configuration');
+                $ios['team_id']=$team;
+                $content=json_encode($ios,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+            } elseif($type==='cordova' && $name==='config.xml'){
                 $content=preg_replace('/<widget\b([^>]*\bid=")[^"]+(")/','<widget$1com.cowprod.'.$slug.'$2',$content,1,$count);
                 if($count!==1)throw new RuntimeException('Cordova widget ID not found');
                 $content=preg_replace('~<name>[^<]+</name>~','<name>'.$project.'</name>',$content,1);

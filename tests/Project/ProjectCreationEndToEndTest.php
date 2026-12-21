@@ -311,6 +311,74 @@ final class ProjectCreationEndToEndTest extends TestCase
         $this->tools->actionRun('bakery-e2e', 'git.status');
     }
 
+    public function testGuidedMobileChoicesAreReadOnlyAndSpecificToPlatform(): void
+    {
+        $this->db->exec("ALTER TABLE dm_machine ADD COLUMN os_family TEXT;
+            ALTER TABLE dm_machine ADD COLUMN agent_version TEXT;
+            INSERT INTO dm_machine VALUES ('m','Build Mac','active','macos','projects-v1:fixture');
+            CREATE TABLE dm_machine_capability(machine_key TEXT,cordova_ios INT,cordova_android INT);
+            INSERT INTO dm_machine_capability VALUES ('m',1,1);
+            CREATE TABLE dm_theme(id TEXT,name TEXT,project TEXT,repository TEXT,preview TEXT,is_default INT);
+            INSERT INTO dm_theme VALUES ('blue','Blue','blue-theme','','',1);
+            CREATE TABLE dm_project_theme(project_id TEXT,theme_id TEXT,installed_sha TEXT);
+            CREATE TABLE dm_remote_project_job(id TEXT,machine_id TEXT,operation TEXT,state TEXT,finished_at TEXT,result_json TEXT)");
+        $teams = [['name'=>'Example','id'=>'ABCDE12345'],['name'=>'Other','id'=>'ZZZZZ99999']];
+        $this->db->prepare("INSERT INTO dm_remote_project_job VALUES ('j','m','ios_capabilities','succeeded',datetime('now'),?)")
+            ->execute([json_encode(['data'=>['signing_teams'=>$teams]])]);
+        $plan = $this->callMcp('project_plan',['name'=>'New App'])['result']['structuredContent'];
+        self::assertSame(['project_type'],array_keys($plan['questions']));
+        self::assertArrayNotHasKey('create_arguments',$plan);
+        $ios = $this->tools->projectPlan('New App','ios');
+        self::assertSame(['theme','team_id'],array_keys($ios['questions']));
+        self::assertSame($teams,$ios['questions']['team_id']['choices']);
+        $android = $this->tools->projectPlan('New App','android');
+        self::assertSame(['theme'],array_keys($android['questions']));
+        self::assertSame('ready',$this->tools->projectPlan('New App','android',theme:'blue')['state']);
+        self::assertSame('needs_input',$this->tools->projectCreate('new-app',confirmation:'CREATE_PROJECT',project_type:'ios',theme:'blue',team_id:'Unknown')['state']);
+        $plan = $this->tools->projectPlan('New App','ios',theme:'Blue',team_id:'EXAMPLE');
+        self::assertSame(['project_id'=>'new-app','project_type'=>'ios','machine'=>'Build Mac','theme'=>'blue',
+            'team_id'=>'ABCDE12345','confirmation'=>'CREATE_PROJECT'],$plan['create_arguments']);
+        $this->db->exec('UPDATE dm_machine_capability SET cordova_android=0');
+        self::assertSame('blocked',$this->tools->projectPlan('New App','android')['state']);
+        self::assertSame(0,$this->githubCalls);
+    }
+
+    public function testNodePlanCreatesPrivateAppOnLocalFixture(): void
+    {
+        $repo = $this->sandbox.'/upstream/bakery-e2e.git';
+        $seed = $this->sandbox.'/seed';
+        (new Process(['git','init','-b','main',$seed]))->mustRun();
+        (new Process(['git','-c','user.name=Test','-c','user.email=test@example.com','commit','--allow-empty','-m','Initial'],$seed))->mustRun();
+        (new Process(['git','push',$repo,'main'],$seed))->mustRun();
+        (new Process(['git','symbolic-ref','HEAD','refs/heads/main'],$repo))->mustRun();
+        $plan = $this->tools->projectPlan('Bakery E2E','node');
+        $created = $this->callMcp('project_create',$plan['create_arguments'])['result']['structuredContent'];
+        self::assertSame('active',$created['state'],json_encode($created));
+        self::assertSame(1,$this->githubCalls);
+        self::assertFileExists($this->sandbox.'/workspaces/bakery-e2e/server.js');
+        self::assertSame('needs_input',$this->tools->projectPlan('Bakery E2E','node')['state']);
+    }
+
+    public function testWebProfilesAndPublishedEntryPoints(): void
+    {
+        $publisher = new \Cowprod\DevMcp\Project\ProjectTemplatePublisher();
+        foreach (['html','node','php'] as $type) {
+            $plan = $this->tools->projectPlan('Bakery E2E',$type);
+            self::assertSame('ready',$plan['state']);
+            self::assertSame('local',$plan['create_arguments']['machine']);
+            if ($type==='php') continue;
+            $root = $this->sandbox.'/'.$type;
+            (new Process(['git','init','-b','main',$root]))->mustRun();
+            (new Process(['git','init','--bare',$root.'.git']))->mustRun();
+            (new Process(['git','remote','add','origin',$root.'.git'],$root))->mustRun();
+            (new Process(['git','-c','user.name=Test','-c','user.email=test@example.com','commit','--allow-empty','-m','Init'],$root))->mustRun();
+            $rev = $publisher->web($root,'bakery-e2e',$type);
+            self::assertSame($rev,trim((new Process(['git','rev-parse','main'],$root.'.git'))->mustRun()->getOutput()));
+            self::assertFileExists($root.'/public/index.html');
+            self::assertSame($type==='node',is_file($root.'/server.js'));
+        }
+    }
+
     public function testMissingGitOriginLeavesVisibleInactiveProjectWithoutActionGrant(): void
     {
         // No bare Git fixture exists for this repository: the non-network clone

@@ -244,15 +244,102 @@ final class ProjectTools
         return $created;
     }
 
-    /**
-     * Single MCP operation: GitHub private repository, central registration,
-     * local workspace and automatic lifecycle activation.
-     * Never deletes a repository or workspace on partial failure.
-     */
-    public function projectCreate(string $project_id, string $description = '', string $confirmation = '', string $machine = 'local',
-        string $project_type = 'generic', ?string $template_sha = null, ?string $theme = null): array
+    public const GUIDED_TYPES = ['html','php','node','ios','android'];
+
+    /** Recompute the next questions from the user's answers, without reserving any resources. */
+    public function projectPlan(string $name, ?string $project_type=null, ?string $machine=null,
+        ?string $theme=null, ?string $team_id=null): array
+    {
+        $ascii = iconv('UTF-8','ASCII//TRANSLIT//IGNORE',trim($name));
+        $id = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower((string)$ascii)), '-');
+        $answers = ['project_id'=>$id];
+        $questions = [];
+        $blocked = [];
+        $notes = [];
+        $mobile = in_array($project_type,['ios','android'],true);
+        if ($id === '' || strlen($id)>(($mobile || ($machine && $machine!=='local')) ? 48 : 64))
+            $questions['name'] = ['ask'=>'Quel nom court utiliser pour le dépôt ?'];
+        elseif (isset($this->projects->all()[$id]))
+            $questions['name'] = ['ask'=>'Ce projet existe déjà. Quel autre nom utiliser ?'];
+        elseif ($this->provisioning && $this->githubCreator) {
+            try {
+                $this->provisioning->assertAvailableForCreate($id,$this->githubCreator->organization().'/'.$id);
+            } catch (InvalidArgumentException $error) {
+                $questions['name'] = ['ask'=>'Ce dépôt est déjà réservé. Quel autre nom utiliser ?'];
+            }
+        }
+        if (!in_array($project_type,self::GUIDED_TYPES,true)) {
+            $questions['project_type'] = ['ask'=>'Quel type de projet veux-tu créer ?', 'choices'=>self::GUIDED_TYPES];
+        } else {
+            $answers['project_type'] = $project_type;
+            if (!$mobile) {
+                $answers['machine'] = $machine ?: 'local';
+                if ($project_type==='php' && $answers['machine']!=='local')
+                    $questions['machine'] = ['ask'=>'Initialiser le socle PHP sur TouchDeck avant le déploiement distant ?', 'choices'=>['local']];
+                if ($theme!==null) $blocked[] = 'La charte web se configure après la création.';
+            } else {
+                $machines = $this->remoteTools?->mobileMachines($project_type) ?? [];
+                $matches = array_values(array_filter($machines,static fn($m)=>!$machine || $m['id']===$machine || strcasecmp($m['name'],$machine)===0));
+                if (!$machines) $blocked[] = 'Aucun agent Mac compatible enregistré.';
+                elseif (count($matches)!==1)
+                    $questions['machine'] = ['ask'=>'Quel Mac utiliser ?', 'choices'=>array_column($machines,'name')];
+                else $answers['machine'] = $matches[0]['name'];
+
+                $themes = $this->remoteTools ? $this->themeCatalogue()->all() : [];
+                $ids = array_column($themes,'id');
+                if (!$ids) $blocked[] = 'Aucune charte disponible.';
+                elseif ($theme===null || !in_array(strtolower($theme),$ids,true))
+                    $questions['theme'] = ['ask'=>'Quelle charte graphique utiliser ?', 'choices'=>$ids,
+                        'defaults'=>array_column(array_filter($themes,static fn($t)=>$t['is_default']??false),'id')];
+                else $answers['theme'] = strtolower($theme);
+
+                if ($project_type==='ios' && isset($answers['machine'])) {
+                    $inventory = $this->remoteTools->signingTeams($matches[0]['id']);
+                    $teams = $inventory['teams'];
+                    $chosen = array_values(array_filter($teams,static fn($t)=>$team_id!==null &&
+                        (strcasecmp($t['id'],$team_id)===0 || strcasecmp($t['name'],$team_id)===0)));
+                    if (!$teams) $blocked[] = 'Inventaire Apple indisponible. Actualiser ios.capabilities sur ce Mac.';
+                    elseif (count($chosen)!==1)
+                        $questions['team_id'] = ['ask'=>'Quelle Team Apple utiliser pour signer ?', 'choices'=>$teams];
+                    else {
+                        $answers['team_id'] = $chosen[0]['id'];
+                        $notes['apple_team'] = $chosen[0]['name'];
+                    }
+                    if ($inventory['status']!=='current') $notes['signing'] = 'Dernier inventaire connu. Vérification sur le Mac à la signature.';
+                }
+            }
+            if ($project_type!=='ios' && $team_id!==null) $blocked[] = 'La Team Apple concerne uniquement iOS.';
+        }
+        $state = $blocked ? 'blocked' : ($questions ? 'needs_input' : 'ready');
+        $result = ['state'=>$state,'summary'=>$answers,'questions'=>$questions,'blocked'=>$blocked,'notes'=>$notes,
+            'instruction'=>match($state) {
+                'needs_input'=>'Poser uniquement les questions manquantes ensemble. Conserver les réponses déjà données et rappeler project_plan.',
+                'blocked'=>'Expliquer le blocage sans créer de dépôt.',
+                'ready'=>'Présenter le récapitulatif du dépôt privé. Après accord, appeler project_create avec create_arguments.',
+            }];
+        if ($state==='ready') $result['create_arguments']=$answers+['confirmation'=>'CREATE_PROJECT'];
+        return $result;
+    }
+
+    public function projectCreate(string $project_id, string $description = '', string $confirmation = '', string $machine = '',
+        ?string $project_type = null, ?string $template_sha = null, ?string $theme = null, ?string $team_id = null): array
     {
         if ($confirmation !== 'CREATE_PROJECT') throw new InvalidArgumentException('Confirmation explicite requise');
+        if ($project_type===null && $description==='') return $this->projectPlan($project_id);
+        $project_type ??= 'generic'; // Legacy admin client supplies a description and no type.
+        if (in_array($project_type,self::GUIDED_TYPES,true)) {
+            $guide = $this->projectPlan($project_id,$project_type,$machine,$theme,$team_id);
+            if ($guide['state']!=='ready') return $guide;
+            if ($guide['summary']['project_id']!==$project_id)
+                throw new InvalidArgumentException('Use the project_id returned by project_plan');
+            $machine = $guide['summary']['machine'];
+            $team_id = $guide['summary']['team_id'] ?? null;
+            if (in_array($project_type,['ios','android'],true)) {
+                $theme = $guide['summary']['theme'];
+                $project_type = 'cordova';
+            }
+        } elseif ($team_id!==null) throw new InvalidArgumentException('Use project_type ios for Apple signing');
+        $machine = $machine ?: 'local';
         $reference = $this->referenceContext();
         if ($description === '') $description = $project_id;
         if ($project_type === 'php') $template_sha ??= $reference['revision'] ?? null;
@@ -273,7 +360,7 @@ final class ProjectTools
                 $theme = $themes[0]['id'];
             }
             $assets = $this->themeAssets($theme,null);
-            $plan = ['template'=>$template['id'],'source'=>$root,'revision'=>$template_sha,
+            $plan = ['team_id'=>$team_id,'template'=>$template['id'],'source'=>$root,'revision'=>$template_sha,
                 'theme_id'=>$theme,'package'=>$this->themePackage($project_id,$assets)];
         } elseif ($theme !== null) {
             throw new InvalidArgumentException('Automatic theme installation requires project_type=cordova');
@@ -316,14 +403,14 @@ final class ProjectTools
     private function createProjectWithTemplate(string $project_id, string $description, string $confirmation, string $machine,
         string $project_type, ?string $template_sha, ?array $plan): array
     {
-        if (!in_array($project_type, ['generic', 'php', 'cordova'], true) || ($project_type === 'generic' && $template_sha !== null)) {
+        if (!in_array($project_type, ['generic', 'php', 'cordova','html','node'], true) || (in_array($project_type,['generic','html','node'],true) && $template_sha !== null)) {
             throw new InvalidArgumentException('Type de projet ou révision de socle invalide');
         }
         if ($machine !== 'local' && $machine !== gethostname()) {
             if ($project_type === 'php') {
                 throw new InvalidArgumentException('Initialiser le dépôt PHP avec le socle sur le serveur, puis le déployer sur la machine distante');
             }
-            return $this->projectCreateRemote($project_id, $description, $machine, $confirmation, $plan);
+            return $this->projectCreateRemote($project_id, $description, $machine, $confirmation, $plan, $project_type);
         }
         if ($confirmation !== 'CREATE_PROJECT') {
             throw new InvalidArgumentException('Confirmation explicite requise');
@@ -388,7 +475,14 @@ final class ProjectTools
             throw $error;
         }
         $aGeneration = [];
-        if ($project_type !== 'generic') {
+        if (in_array($project_type,['html','node'],true)) {
+            try {
+                $root = $this->localActionProject($project_id)->root;
+                $aGeneration['template'] = (new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->web($root,$project_id,$project_type);
+            } catch (\Throwable $error) {
+                $aGeneration = ['state'=>'partial_failure','failure'=>['stage'=>'template_publish','message'=>$error->getMessage()]];
+            }
+        } elseif ($project_type !== 'generic') {
             $stage = 'template_publish';
             try {
                 $this->templateSelect($project_id, $plan['template'] ?? 'php-cowprod');
@@ -425,7 +519,7 @@ final class ProjectTools
         ];
     }
 
-    public function projectCreateRemote(string $project_id, string $description, string $machine, string $confirmation, ?array $plan=null): array
+    public function projectCreateRemote(string $project_id, string $description, string $machine, string $confirmation, ?array $plan=null, string $type='generic'): array
     {
         if ($confirmation !== 'CREATE_PROJECT' || $this->githubCreator === null
             || $this->provisioning === null || $this->remoteTools === null) {
@@ -454,7 +548,12 @@ final class ProjectTools
         $initialTheme = null;
         $created = [];
         try {
-            if ($plan !== null) {
+            if (in_array($type,['html','node'],true)) {
+                $stage = 'template_publish';
+                $created['template'] = (new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->initializeRemote(
+                    '',$repository,'',$project_id,null,$type);
+                $stage = 'remote_source_snapshot';
+            } elseif ($plan !== null) {
                 $stage = 'template_publish';
                 $templates = $this->templateCatalogue();
                 $templates->select($project_id,$plan['template']);
@@ -463,7 +562,7 @@ final class ProjectTools
                         if ($meta['project_type'] !== 'cordova' || $meta['id'] !== $plan['template'])
                             throw new InvalidArgumentException('Template changed during creation');
                         return (new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->initializeRemote(
-                            $plan['source'],$repository,$plan['revision'],$project_id);
+                            $plan['source'],$repository,$plan['revision'],$project_id,$plan['team_id']);
                     });
                 $stage = 'theme_selection';
                 $selection = $this->themeCatalogue()->select($project_id,$plan['theme_id']);

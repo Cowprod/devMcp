@@ -6,7 +6,19 @@ Le but est de permettre à ChatGPT de piloter les opérations de développement 
 
 ## Créer un projet
 
-Exemple de `project_create` sur un agent macOS avec la charte par défaut du catalogue.
+Commencer par `project_plan` avec le nom seul ou les choix déjà connus. Cet outil en lecture seule renvoie les questions à poser ensemble. À chaque réponse, transmettre de nouveau les choix connus. Quand le résultat est `ready`, présenter le récapitulatif puis, après accord, transmettre `create_arguments` à `project_create`.
+
+| Type | Initialisation | Choix à compléter |
+|---|---|---|
+| html | Page statique dans public/ | Serveur local par défaut |
+| php | Socle PHP Cowprod | Initialisation locale |
+| node | server.js, package.json et page publique | Serveur local par défaut |
+| ios | Cordova et .devmcp/ios.json | Charte et Team Apple |
+| android | Cordova et .devmcp/android.json | Charte |
+
+Le seul Mac compatible est proposé automatiquement. S’il en existe plusieurs, demander la machine. Pour iOS, le nom unique de la Team ou son identifiant est résolu dans le dernier inventaire connu du Mac. Le contrôle final de signature reste effectué lors du build. Aucune compilation au moment de la création.
+
+Exemple pour les clients qui utilisent directement le type historique `cordova` avec la charte par défaut du catalogue.
 
 ```json
 {"project_id":"mon-app","project_type":"cordova","machine":"Mini","confirmation":"CREATE_PROJECT"}
