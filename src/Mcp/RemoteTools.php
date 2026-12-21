@@ -57,9 +57,9 @@ final class RemoteTools
         ]]);
     }
 
-    public function createRemoteWorkspace(string $project): array
+    public function createRemoteWorkspace(string $project, ?array $initialTheme=null): array
     {
-        return $this->startManaged($project, 'project.provision', []);
+        return $this->startManaged($project, 'project.provision', [], initialTheme:$initialTheme);
     }
 
     public function readForTestMail(string $project, string $path): array
@@ -67,7 +67,7 @@ final class RemoteTools
         return $this->startManaged($project, 'workspace.read', ['path' => $path], testMailSource: true);
     }
 
-    private function startManaged(string $project, string $action, array $arguments, bool $testMailSource = false): array
+    private function startManaged(string $project, string $action, array $arguments, bool $testMailSource = false, ?array $initialTheme=null): array
     {
         $q = $this->projectQueue();
         $record = $q->project($project);
@@ -117,6 +117,8 @@ final class RemoteTools
                 $choice = $this->themeCatalogue()->assignment($project);
                 if ($choice['installed_sha'] !== null)
                     $details['theme_sha'] = $choice['installed_sha'];
+                elseif (!empty($choice['theme_id']))
+                    $details['theme_pending'] = true;
             }
             if($operation==='android_build')$details['arguments']=[];
             if($operation==='ios_build'){
@@ -155,6 +157,7 @@ final class RemoteTools
         if ($testMailSource) {
             $details['test_mail_source'] = 1;
         }
+        if ($initialTheme !== null && $operation === 'create') $details['initial_theme'] = $initialTheme;
         return $q->enqueue($project, $operation, $details);
     }
 
@@ -231,7 +234,7 @@ final class RemoteTools
     public function machineForProvisioningPreview(string $machine): array
     {
         $query = $this->db->prepare(
-            'SELECT id, name, status FROM dm_machine WHERE id = ? OR name = ? LIMIT 3'
+            'SELECT id, name, status, os_family FROM dm_machine WHERE id = ? OR name = ? LIMIT 3'
         );
         $query->execute([$machine, $machine]);
         $rows = $query->fetchAll(PDO::FETCH_ASSOC);

@@ -249,11 +249,36 @@ final class ProjectTools
      * local workspace and automatic lifecycle activation.
      * Never deletes a repository or workspace on partial failure.
      */
-    public function projectCreate(string $project_id, string $description, string $confirmation, string $machine = 'local',
-        string $project_type = 'generic', ?string $template_sha = null): array
+    public function projectCreate(string $project_id, string $description = '', string $confirmation = '', string $machine = 'local',
+        string $project_type = 'generic', ?string $template_sha = null, ?string $theme = null): array
     {
+        if ($confirmation !== 'CREATE_PROJECT') throw new InvalidArgumentException('Confirmation explicite requise');
         $reference = $this->referenceContext();
-        $result = $this->createProjectWithTemplate($project_id, $description, $confirmation, $machine, $project_type, $template_sha);
+        if ($description === '') $description = $project_id;
+        if ($project_type === 'php') $template_sha ??= $reference['revision'] ?? null;
+        $plan = null;
+        if ($project_type === 'cordova') {
+            $templates = array_values(array_filter($this->templateCatalogue()->all('cordova'),static fn($t)=>$t['is_default']));
+            if (count($templates) !== 1) throw new InvalidArgumentException('A unique default Cordova template is required');
+            $template = $templates[0];
+            $root = $this->localActionProject($template['source_project'])->root;
+            $git = new \Symfony\Component\Process\Process(['git','rev-parse','--verify',($template_sha ?? 'HEAD').'^{commit}'],$root);
+            if ($template_sha !== null && !preg_match('/^[a-f0-9]{40}$/D',$template_sha))
+                throw new InvalidArgumentException('Invalid template SHA');
+            $git->mustRun();
+            $template_sha = trim($git->getOutput());
+            if ($theme === null) {
+                $themes = array_values(array_filter($this->themeCatalogue()->all(),static fn($t)=>$t['is_default']));
+                if (count($themes) !== 1) throw new InvalidArgumentException('Specify the Cordova theme');
+                $theme = $themes[0]['id'];
+            }
+            $assets = $this->themeAssets($theme,null);
+            $plan = ['template'=>$template['id'],'source'=>$root,'revision'=>$template_sha,
+                'theme_id'=>$theme,'package'=>$this->themePackage($project_id,$assets)];
+        } elseif ($theme !== null) {
+            throw new InvalidArgumentException('Automatic theme installation requires project_type=cordova');
+        }
+        $result = $this->createProjectWithTemplate($project_id, $description, $confirmation, $machine, $project_type, $template_sha, $plan);
         $result['reference_context'] = $reference;
         return $result;
     }
@@ -289,16 +314,16 @@ final class ProjectTools
     }
 
     private function createProjectWithTemplate(string $project_id, string $description, string $confirmation, string $machine,
-        string $project_type, ?string $template_sha): array
+        string $project_type, ?string $template_sha, ?array $plan): array
     {
-        if (!in_array($project_type, ['generic', 'php'], true) || ($project_type === 'generic' && $template_sha !== null)) {
+        if (!in_array($project_type, ['generic', 'php', 'cordova'], true) || ($project_type === 'generic' && $template_sha !== null)) {
             throw new InvalidArgumentException('Type de projet ou révision de socle invalide');
         }
         if ($machine !== 'local' && $machine !== gethostname()) {
             if ($project_type === 'php') {
                 throw new InvalidArgumentException('Initialiser le dépôt PHP avec le socle sur le serveur, puis le déployer sur la machine distante');
             }
-            return $this->projectCreateRemote($project_id, $description, $machine, $confirmation);
+            return $this->projectCreateRemote($project_id, $description, $machine, $confirmation, $plan);
         }
         if ($confirmation !== 'CREATE_PROJECT') {
             throw new InvalidArgumentException('Confirmation explicite requise');
@@ -363,10 +388,17 @@ final class ProjectTools
             throw $error;
         }
         $aGeneration = [];
-        if ($project_type === 'php') {
+        if ($project_type !== 'generic') {
+            $stage = 'template_publish';
             try {
-                $this->templateSelect($project_id, 'php-cowprod');
+                $this->templateSelect($project_id, $plan['template'] ?? 'php-cowprod');
                 $aGeneration['template'] = $this->templateApply($project_id, $template_sha);
+                if ($plan !== null) {
+                    $stage = 'theme_publish';
+                    $this->themeSelect($project_id,$plan['theme_id']);
+                    $this->themeInstall($project_id,$plan['package']['revision']);
+                    $aGeneration['theme'] = $this->themePublish($project_id);
+                }
             } catch (\Throwable $oErreur) {
                 $this->audit->append([
                     'project' => $project_id, 'action' => 'template.apply',
@@ -374,7 +406,7 @@ final class ProjectTools
                 ]);
                 $aGeneration = [
                     'state' => 'partial_failure',
-                    'failure' => ['stage' => 'template_publish', 'code' => 'COWPROD_PHP_TEMPLATE_FAILED'],
+                    'failure' => ['stage'=>$stage, 'code'=>$plan === null ? 'COWPROD_PHP_TEMPLATE_FAILED' : 'CORDOVA_INITIALIZATION_FAILED'],
                 ];
             }
         }
@@ -393,7 +425,7 @@ final class ProjectTools
         ];
     }
 
-    public function projectCreateRemote(string $project_id, string $description, string $machine, string $confirmation): array
+    public function projectCreateRemote(string $project_id, string $description, string $machine, string $confirmation, ?array $plan=null): array
     {
         if ($confirmation !== 'CREATE_PROJECT' || $this->githubCreator === null
             || $this->provisioning === null || $this->remoteTools === null) {
@@ -401,6 +433,9 @@ final class ProjectTools
         }
         \Cowprod\DevMcp\Project\RemoteProjectPackage::projectId($project_id);
         $destination = $this->remoteTools->machineForProvisioningPreview($machine);
+        if ($plan !== null && (($destination['os_family'] ?? null) !== 'macos'
+            || !$this->themeCatalogue() instanceof \Cowprod\DevMcp\Project\CowprodThemeCatalogue))
+            throw new InvalidArgumentException('Remote Cordova initialization requires a Mac and the Cowprod theme catalogue');
         $queue = $this->remoteTools->projectQueue();
         $queue->assertReady();
         $queue->assertMachineReady($destination['id']);
@@ -415,15 +450,36 @@ final class ProjectTools
         $record = $this->provisioning->advance($project_id, $record['revision'], 'repository_ready');
         $record = $this->provisioning->advance($project_id, $record['revision'], 'machine_assigned', ['machine' => $destination['id']]);
         $queue->register($project_id, $repository, $destination['id']);
+        $stage = 'remote_source_snapshot';
+        $initialTheme = null;
+        $created = [];
         try {
-            $job = $this->remoteTools->createRemoteWorkspace($project_id);
+            if ($plan !== null) {
+                $stage = 'template_publish';
+                $templates = $this->templateCatalogue();
+                $templates->select($project_id,$plan['template']);
+                $created['template'] = $templates->apply($project_id,$plan['revision'],
+                    static function (array $meta) use ($plan,$project_id,$repository): string {
+                        if ($meta['project_type'] !== 'cordova' || $meta['id'] !== $plan['template'])
+                            throw new InvalidArgumentException('Template changed during creation');
+                        return (new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->initializeRemote(
+                            $plan['source'],$repository,$plan['revision'],$project_id);
+                    });
+                $stage = 'theme_selection';
+                $selection = $this->themeCatalogue()->select($project_id,$plan['theme_id']);
+                $initialTheme = ['theme_id'=>$plan['theme_id'],'package'=>$plan['package'],'previous_selection'=>$selection];
+                $created['theme'] = ['theme_id'=>$plan['theme_id'],'requested_sha'=>$plan['package']['revision'],
+                    'next'=>'Wait for job_status, then follow result.data.theme_job.job_id until succeeded.'];
+                $stage = 'remote_source_snapshot';
+            }
+            $job = $this->remoteTools->createRemoteWorkspace($project_id,$initialTheme);
         } catch (\Throwable $error) {
             return ['project' => $record, 'github' => $github, 'state' => 'partial_failure',
                 'workspace_created' => false, 'actions_authorized' => false,
-                'failure' => ['stage' => 'remote_source_snapshot', 'message' => $error->getMessage()],
+                'failure' => ['stage' => $stage, 'message' => $error->getMessage()],
                 'recovery_action' => 'project.provision'];
         }
-        return ['project' => $record, 'github' => $github, 'job' => $job,
+        return $created + ['project' => $record, 'github' => $github, 'job' => $job,
             'state' => 'provisioning', 'workspace_created' => false, 'actions_authorized' => false];
     }
 
@@ -809,6 +865,45 @@ final class ProjectTools
             return $result+['component'=>$component,'entrypoints'=>array_map(fn($p)=>$namespace.'/'.$sha.'/'.$p,$resources)];
         }catch(\Throwable $e){throw new \Mcp\Exception\ToolCallException($e->getMessage());}
     }
+    private function themeAssets(string $theme, ?string $sha): array
+    {
+        $catalogue = $this->themeCatalogue();
+        $info = $catalogue->info($theme);
+        $source=$this->localActionProject($info['project']);
+        $git=new \Symfony\Component\Process\Process(['git','rev-parse','HEAD'],$source->root);
+        $git->mustRun();
+        $head = trim($git->getOutput());
+        $sha ??= $head;
+        if($head!==$sha)throw new InvalidArgumentException('Theme workspace SHA differs; sync source first');
+        $manifestGit=new \Symfony\Component\Process\Process(['git','show',$sha.':theme.json'],$source->root);
+        $manifestGit->mustRun();
+        $manifest=json_decode($manifestGit->getOutput(),true,512,JSON_THROW_ON_ERROR);
+        $dirty=new \Symfony\Component\Process\Process(['git','status','--porcelain','--untracked-files=no'],$source->root);
+        $dirty->mustRun();
+        if(trim($dirty->getOutput())!=='')throw new InvalidArgumentException('Theme source has tracked local modifications');
+        if(($manifest['id']??null)!==$theme || ($manifest['distribution']??null)!=='public')throw new InvalidArgumentException('Invalid theme manifest');
+        $distribution=$source->root.'/public';
+        if (realpath($distribution) !== $distribution || ($manifest['resources']['css'] ?? null) !== 'bootstrap.min.css')
+            throw new InvalidArgumentException('Invalid theme distribution');
+        $resources=array_values($manifest['resources']??[]);
+        // Include local Font Awesome fonts referenced by its CSS.
+        if(isset($manifest['resources']['icons'])){
+            $fonts=$distribution.'/assets/fontawesome/webfonts';
+            if(!is_dir($fonts) || !glob($fonts.'/*.{woff,woff2,ttf,otf,eot}',GLOB_BRACE))throw new InvalidArgumentException('Missing Font Awesome fonts');
+            foreach(glob($fonts.'/*')?:[] as $file)if(is_file($file))$resources[]='assets/fontawesome/webfonts/'.basename($file);
+        }
+        return compact('info','sha','distribution','resources');
+    }
+
+    private function themePackage(string $project, array $assets): array
+    {
+        ['info'=>$info,'sha'=>$sha,'distribution'=>$distribution,'resources'=>$resources] = $assets;
+        if (!preg_match('~^https://github\.com/(Cowprod/[A-Za-z0-9][A-Za-z0-9._-]*)/?$~D', $info['repository'], $match))
+            throw new InvalidArgumentException('Expected an approved Cowprod theme repository');
+        return \Cowprod\DevMcp\Project\ThemeInstaller::bundle($distribution,$resources,
+            $project,preg_replace('/\.git$/', '', $match[1]),$sha);
+    }
+
     public function themeInstall(string $project, string $sha, ?string $theme=null): array
     {
         try {
@@ -816,6 +911,8 @@ final class ProjectTools
             $catalogue=$this->themeCatalogue();
             $selection=$catalogue->assignment($project);
             $theme=$theme??$selection['theme_id']??throw new InvalidArgumentException('Select theme first');
+            $assets = $this->themeAssets($theme, $sha);
+            ['distribution'=>$distribution,'resources'=>$resources] = $assets;
             if (!isset($this->projects->all()[$project])) {
                 $queue = $this->remoteTools->projectQueue();
                 $remote = $queue->project($project);
@@ -825,37 +922,14 @@ final class ProjectTools
                     throw new InvalidArgumentException('Remote themes require a provisioned macOS workspace');
                 if (!$catalogue instanceof \Cowprod\DevMcp\Project\CowprodThemeCatalogue || !$selection['theme_id'])
                     throw new InvalidArgumentException('Select a theme in the Cowprod catalogue first');
-                $info = $catalogue->info($theme);
-                if (!preg_match('~^https://github\.com/(Cowprod/[A-Za-z0-9][A-Za-z0-9._-]*)/?$~D', $info['repository'], $match))
-                    throw new InvalidArgumentException('Expected an approved Cowprod theme repository');
                 $queue->assertMachineReady($remote['machine_id']);
+                $package = $this->themePackage($project, $assets);
                 $job = $queue->enqueue($project, 'theme_install', [
-                    'theme_id'=>$theme, 'previous_selection'=>$selection,
-                    'package'=>['transport'=>'git', 'project_id'=>$project,
-                        'repository'=>preg_replace('/\.git$/', '', $match[1]), 'revision'=>$sha],
+                    'theme_id'=>$theme, 'previous_selection'=>$selection, 'package'=>$package,
                 ]);
                 return $job + ['theme_id'=>$theme, 'requested_sha'=>$sha, 'next_tool'=>'job_status'];
             }
             $target=$this->localActionProject($project);
-            $source=$this->localActionProject($catalogue->info($theme)['project']);
-            $git=new \Symfony\Component\Process\Process(['git','rev-parse','HEAD'],$source->root);
-            $git->mustRun();
-            if(trim($git->getOutput())!==$sha)throw new InvalidArgumentException('Theme workspace SHA differs; sync source first');
-            $manifestGit=new \Symfony\Component\Process\Process(['git','show',$sha.':theme.json'],$source->root);
-            $manifestGit->mustRun();
-            $manifest=json_decode($manifestGit->getOutput(),true,512,JSON_THROW_ON_ERROR);
-            $dirty=new \Symfony\Component\Process\Process(['git','status','--porcelain','--untracked-files=no'],$source->root);
-            $dirty->mustRun();
-            if(trim($dirty->getOutput())!=='')throw new InvalidArgumentException('Theme source has tracked local modifications');
-            if(($manifest['id']??null)!==$theme || ($manifest['distribution']??null)!=='public')throw new InvalidArgumentException('Invalid theme manifest');
-            $distribution=$source->root.'/public';
-            $resources=array_values($manifest['resources']??[]);
-            // Include local Font Awesome fonts referenced by its CSS.
-            if(isset($manifest['resources']['icons'])){
-                $fonts=$distribution.'/assets/fontawesome/webfonts';
-                if(!is_dir($fonts))throw new InvalidArgumentException('Missing Font Awesome fonts');
-                foreach(glob($fonts.'/*')?:[] as $file)if(is_file($file))$resources[]='assets/fontawesome/webfonts/'.basename($file);
-            }
             $public=$target->root.'/public';
             $installer=new \Cowprod\DevMcp\Project\ThemeInstaller();
             $result=$catalogue->installLocal(
@@ -968,6 +1042,8 @@ final class ProjectTools
         try{
             $choice=$this->themeCatalogue()->assignment($project);
             $sha=$choice['installed_sha']??throw new InvalidArgumentException('Install selected theme first');
+            if (!isset($this->projects->all()[$project]) && $this->remoteTools->projectQueue()->project($project))
+                throw new InvalidArgumentException('Remote-only theme installed on agent. No theme_publish needed. Build the project commit directly.');
             $target=$this->localActionProject($project);
             $revision=(new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->publishTheme($target->root,$sha);
             $this->audit->append(['project'=>$project,'action'=>'theme.publish','theme_id'=>$choice['theme_id'],'sha'=>$sha,'revision'=>$revision,'outcome'=>'succeeded']);

@@ -126,17 +126,18 @@ try
         request_json TEXT, result_json TEXT, finished_at DATETIME(6), claimed_at DATETIME(6), expires_at DATETIME(6))");
     $oQueue = new \Cowprod\DevMcp\Project\RemoteProjectQueue($oDb, catalogueConfig: $aConfig);
     $oCatalogue->select('test-remote', 'aurore');
-    $aRequest = ['theme_id'=>'aurore','package'=>['revision'=>$sSha],
+    $aRequest = ['theme_id'=>'aurore','package'=>['revision'=>$sSha,'distribution_sha256'=>str_repeat('c',64)],
         'previous_selection'=>$oCatalogue->assignment('test-remote')];
     $aResult = ['ok'=>true,'data'=>['theme_id'=>'aurore','installed_sha'=>$sSha,
         'deployment_id'=>'dep','project_id'=>'test-remote']];
-    foreach (['wrong','stale','valid'] as $sJob) {
+    foreach (['wrong','digest','stale','valid'] as $sJob) {
         $oDb->prepare("INSERT INTO dm_remote_project_job VALUES (?, 'mini','test-remote','dep','theme_install','claimed',?,NULL,NULL,NULL,NULL)")
             ->execute([$sJob,json_encode($aRequest,JSON_THROW_ON_ERROR)]);
         if ($sJob === 'stale')
             $oCatalogue->select('test-remote','quartz');
         if ($sJob === 'valid')
             $oCatalogue->select('test-remote','aurore');
+        $aResult['data']['distribution_sha256'] = str_repeat($sJob === 'digest' ? 'd' : 'c',64);
         $aResult['data']['deployment_id'] = $sJob === 'wrong' ? 'other' : 'dep';
         $oQueue->finish('mini',$sJob,$aResult);
         $oQueue->finish('mini',$sJob,$aResult);

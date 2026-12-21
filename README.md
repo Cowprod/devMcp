@@ -4,6 +4,25 @@ MCP PHP générique servant de plan d’exécution contrôlé pour les projets C
 
 Le but est de permettre à ChatGPT de piloter les opérations de développement qui ne peuvent pas être réalisées par GitHub seul : builds locaux, tests, services et, dans les jalons suivants, matériel, série, flash et appareils Android.
 
+## Créer un projet
+
+Exemple de `project_create` sur un agent macOS avec la charte par défaut du catalogue.
+
+```json
+{"project_id":"mon-app","project_type":"cordova","machine":"Mini","confirmation":"CREATE_PROJECT"}
+```
+
+Le cinquième champ facultatif `theme` permet de choisir une autre charte. Le type `cordova` initialise la coquille par défaut. Suivre avec `job_status` le provisionnement puis le job indiqué dans `result.data.theme_job.job_id`. Attendre les deux succès avant de compiler. La création ne lance aucune compilation.
+
+Pour travailler sur le serveur, utiliser `machine=local`. Le type `php` utilise par défaut la révision locale du référentiel. Le type `generic` crée un projet sans modèle imposé. La description reprend par défaut l’identifiant du projet.
+
+### Installer une charte sur un projet existant
+
+1. Vérifier la révision du projet source de la charte et sa distribution générée dans `public/`. Une révision Git seule ne contient pas nécessairement les fichiers générés. Pour Quartz, la génération passe par `npm run build` dans le projet de charte.
+2. Vérifier `theme_selection`, appeler `theme_select` si nécessaire puis `theme_install` avec le projet cible et le SHA complet de la charte.
+3. Pour un workspace local, `theme_publish` versionne les ressources installées dans le dépôt applicatif avant une compilation distante. Pour un workspace hébergé sur Mac, suivre `job_status` puis vérifier le SHA installé avec `theme_selection`. Le Mac reçoit la distribution contrôlée et la conserve hors Git.
+4. Cordova utilise la distribution dans sa copie de travail avant la préparation des ressources et des icônes. Une charte sélectionnée mais non installée bloque la préparation.
+
 ## Frontière de sécurité
 
 devMcp n’expose pas de shell arbitraire. Une action est déclarée côté serveur pour un projet donné, avec un exécutable et des arguments structurés. Le modèle choisit une action autorisée ; il ne fournit jamais une ligne de commande libre.

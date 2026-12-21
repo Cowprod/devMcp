@@ -129,11 +129,12 @@ final class ServerFactory
                 'project_id' => ['type' => 'string', 'maxLength' => 64],
                 'description' => ['type' => 'string', 'maxLength' => 255],
                 'machine' => ['type' => 'string', 'description' => 'local par défaut, ou nom/ID d’une machine équipée de l’agent projets.'],
-                'project_type' => ['type' => 'string', 'enum' => ['generic', 'php']],
-                'template_sha' => ['type' => 'string', 'pattern' => '^[a-f0-9]{40}$', 'description' => 'SHA validé de Cowprod/referenciel pour un projet PHP.'],
+                'project_type' => ['type' => 'string', 'enum' => ['generic', 'php','cordova']],
+                'theme' => ['type'=>'string','description'=>'Charte Cordova du catalogue. Par défaut, la charte désignée par le catalogue.'],
+                'template_sha' => ['type' => 'string', 'pattern' => '^[a-f0-9]{40}$', 'description' => 'Révision optionnelle du modèle PHP ou Cordova. Sinon la révision du modèle présent sur le serveur.'],
                 'confirmation' => ['type' => 'string', 'enum' => ['CREATE_PROJECT']],
             ],
-            'required' => ['project_id', 'description', 'confirmation'],
+            'required' => ['project_id', 'confirmation'],
             'additionalProperties' => false,
         ];
 
@@ -248,7 +249,7 @@ final class ServerFactory
             )
             ->addTool([$tools,'componentList'],'component_list',description:'List locally managed frontend components.',annotations:new ToolAnnotations(readOnlyHint:true))
             ->addTool([$tools,'componentInstall'],'component_install',description:'Copy a versioned frontend component from its local trusted workspace; no network transfer.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:true),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string'],'component'=>['type'=>'string'],'sha'=>['type'=>'string']],'required'=>['project','component','sha'],'additionalProperties'=>false])
-            ->addTool([$tools,'themeInstall'],'theme_install',description:'Installe une charte au SHA exact. Projet local public ou workspace Cordova distant sur Mac. Sur Mac, attendre job_status succeeded avant de compiler. Les ressources sont appliquées à la copie de compilation, sans remplacer les icônes natives.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:true),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string'],'sha'=>['type'=>'string'],'theme'=>['type'=>'string']],'required'=>['project','sha'],'additionalProperties'=>false])
+            ->addTool([$tools,'themeInstall'],'theme_install',description:'Installe les ressources générées sur le serveur au SHA exact du projet source. Sur Mac, attendre job_status succeeded. Le modèle Cordova privilégie une icône personnelle puis celle de la charte. Aucun theme_publish requis sur Mac distant seul.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:true),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string'],'sha'=>['type'=>'string'],'theme'=>['type'=>'string']],'required'=>['project','sha'],'additionalProperties'=>false])
             ->addTool([$tools, 'themeRegister'], 'theme_register',
                 description: 'Enregistre une charte à partir d’un projet source local existant. Préparer theme.json et public avant installation.',
                 annotations: new ToolAnnotations(readOnlyHint:false, destructiveHint:false, openWorldHint:false),
@@ -274,11 +275,11 @@ final class ServerFactory
             ->addTool([$tools,'templateSelection'],'template_selection',description:'Read the template selected or applied for a project.',annotations:new ToolAnnotations(readOnlyHint:true),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string']],'required'=>['project'],'additionalProperties'=>false])
             ->addTool([$tools,'templateSelect'],'template_select',description:'Choose a template without copying files; applied templates cannot be replaced without migration.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:true),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string'],'template'=>['type'=>'string']],'required'=>['project','template'],'additionalProperties'=>false])
             ->addTool([$tools,'templateApply'],'template_apply',description:'Initialise un projet propre avec le modèle sélectionné à un SHA exact. Pour PHP, valide le socle Cowprod et ses conventions avant publication.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:false),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string'],'sha'=>['type'=>'string']],'required'=>['project','sha'],'additionalProperties'=>false])
-            ->addTool([$tools,'themePublish'],'theme_publish',description:'Commit and push the currently installed and selected project theme assets for remote native builds; requires clean unrelated files.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:false),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string']],'required'=>['project'],'additionalProperties'=>false])
+            ->addTool([$tools,'themePublish'],'theme_publish',description:'Workspace local uniquement. Publie les ressources installées dans Git. Pour un projet distant seul, attendre la réussite de theme_install.',annotations:new ToolAnnotations(readOnlyHint:false,destructiveHint:false,idempotentHint:false),inputSchema:['type'=>'object','properties'=>['project'=>['type'=>'string']],'required'=>['project'],'additionalProperties'=>false])
             ->addTool([$tools, 'projectList'], 'project_list', description: 'Liste les projets accessibles.')
             ->addTool(
                 [$tools, 'projectCreate'], 'project_create',
-                description: 'Crée le dépôt GitHub privé et le workspace sur la machine choisie. Pour une machine distante, retourne un job à suivre jusqu’à la création effective.',
+                description: 'Créer avec project_id, project_type, machine, confirmation=CREATE_PROJECT et éventuellement theme. Cordova initialise le modèle par défaut et la charte. Sur Mac, attendre job_status du provisionnement puis de result.data.theme_job.job_id avant de compiler.',
                 inputSchema: $projectCreateSchema,
             )
             ->addTool(

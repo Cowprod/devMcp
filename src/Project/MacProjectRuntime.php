@@ -56,7 +56,8 @@ final class MacProjectRuntime extends RemoteProjectRuntime
             ($policy['heartbeat'])(['stage'=>'staging-source','pid'=>null,'elapsed_seconds'=>0,'log_bytes'=>0,'log_tail'=>'']);
         static::stage($workspace,$package);
         $tools=require dirname(__DIR__,2).'/agent-settings.php';
-        if (isset($job['theme_sha']) && is_dir($workspace.'/.devmcp-themes')) {
+        if (!empty($job['theme_pending'])) $tools['theme_pending'] = true;
+        if (isset($job['theme_sha'])) {
             $tools['theme_workspace'] = $workspace;
             $tools['theme_sha'] = $job['theme_sha'];
         }

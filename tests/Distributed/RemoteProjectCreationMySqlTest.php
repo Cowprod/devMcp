@@ -134,7 +134,7 @@ final class RemoteProjectCreationMySqlTest extends TestCase
         $remote=new RemoteTools($this->db,$this->root.'/sources');$store=new ProvisioningStore($this->db);
         $tools=new ProjectTools($registry,new ActionRunner($audit),$jobs,$audit,new HostTools(),$remote,$creator,$store);
         $response=\Cowprod\DevMcp\Tests\Support\McpWireClient::call($tools,'project_create',[
-            'project_id'=>$this->project,'description'=>'Automatic remote project',
+            'project_id'=>$this->project,'project_type'=>'generic',
             'confirmation'=>'CREATE_PROJECT','machine'=>'agent-'.$this->machine]);
         self::assertArrayNotHasKey('error',$response,json_encode($response));
         self::assertFalse($response['result']['isError']??false);
@@ -181,6 +181,40 @@ final class RemoteProjectCreationMySqlTest extends TestCase
             self::assertNull($queue->claim($this->machine));
         }
 
+    }
+
+    public function testInitialThemeWaitsForCreationAndIsEnqueuedExactlyOnce(): void
+    {
+        $machine = $this->machine;
+        $project = $this->project;
+        $deployment = bin2hex(random_bytes(16));
+        $this->db->exec("INSERT INTO dm_project (id,description) VALUES ('$project','Fixture');
+            INSERT INTO dm_deployment (id,machine_id,project_id,workspace_path,enabled)
+                VALUES ('$deployment','$machine','$project','/srv/$project',1);
+            INSERT INTO dm_remote_project (project_id,deployment_id,machine_id,repository,workspace_path,ready)
+                VALUES ('$project','$deployment','$machine','Cowprod/$project','/srv/$project',0)");
+        $queue = new RemoteProjectQueue($this->db);
+        $theme = ['theme_id'=>'fixture','package'=>['revision'=>str_repeat('a',40)]];
+        $failed = $queue->enqueue($project,'create',['initial_theme'=>$theme]);
+        $queue->claim($machine);
+        $queue->finish($machine,$failed['job_id'],['ok'=>false,'error'=>'fixture']);
+        self::assertNull($queue->claim($machine));
+        $creation = $queue->enqueue($project,'create',['initial_theme'=>$theme]);
+        $request = $queue->claim($machine);
+        self::assertArrayNotHasKey('initial_theme',$request);
+        self::assertSame($creation['job_id'],$request['id']);
+        $receipt = ['ok'=>true,'data'=>['project_id'=>$project,'repository'=>'Cowprod/'.$project,
+            'workspace_path'=>'/srv/'.$project,'workspace_created'=>true]];
+        $queue->finish($machine,$request['id'],$receipt);
+        $queue->finish($machine,$request['id'],$receipt);
+        $next = $queue->status($request['id'])['result']['data']['theme_job'];
+        $install = $queue->claim($machine);
+        self::assertSame($next['job_id'],$install['id']);
+        self::assertSame('theme_install',$install['operation']);
+        self::assertSame($deployment,$install['deployment_id']);
+        self::assertSame($theme['package'],$install['package']);
+        $queue->finish($machine,$install['id'],['ok'=>false,'error'=>'fixture']);
+        self::assertNull($queue->claim($machine));
     }
 
     public function testBusyAgentDoesNotConsumeAnotherProjectsQueueBudget(): void

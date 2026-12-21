@@ -43,6 +43,62 @@ final class ThemeInstallerTest extends TestCase
         MacTheme::apply($root, str_repeat('b', 40), $www);
     }
 
+    public function testGeneratedDistributionSurvivesCordovaRegenerationIncludingIconAndFonts(): void
+    {
+        $root = realpath($this->root);
+        $source = $root.'/source';
+        $sha = str_repeat('c',40);
+        $assets = ['bootstrap.min.css','assets/bootstrap.bundle.min.js','assets/fontawesome/css/all.min.css',
+            'assets/fontawesome/webfonts/font.woff2','icon.png'];
+        mkdir($source.'/assets/fontawesome/css',0700,true);
+        mkdir($source.'/assets/fontawesome/webfonts',0700,true);
+        foreach ($assets as $path) file_put_contents($source.'/'.$path,'generated-'.$path);
+        file_put_contents($source.'/unrelated.js','not selected');
+        $job = ['project_id'=>'sample','theme_id'=>'sample-theme','deployment_id'=>str_repeat('d',32),
+            'package'=>ThemeInstaller::bundle($source,$assets,'sample','Cowprod/fixture',$sha)];
+        $job = json_decode(json_encode($job,JSON_THROW_ON_ERROR),true,flags:JSON_THROW_ON_ERROR);
+        $receipt = MacTheme::install($root,$job);
+        self::assertSame($job['package']['distribution_sha256'],$receipt['distribution_sha256']);
+        self::assertSame(5,$receipt['resource_count']);
+        self::assertFalse(MacTheme::install($root,$job)['changed']);
+        $copy = $root.'/target';
+        mkdir($copy.'/public');
+        mkdir($copy.'/www');
+        file_put_contents($copy.'/www/index.html','placeholder');
+        file_put_contents($copy.'/public/index.html','<head><link href="devmcp-theme/current.css"><link href="assets/fontawesome/css/all.min.css"></head><script src="js/bootstrap.bundle.min.js"></script>');
+        $expected = MacTheme::prepare($root,$sha,$copy);
+        $public = $copy.'/public';
+        $assetsRoot = $public.'/devmcp-theme/'.$sha;
+        foreach ($assets as $path) self::assertFileEquals($source.'/'.$path,$assetsRoot.'/'.$path);
+        self::assertFileDoesNotExist($assetsRoot.'/unrelated.js');
+        $html = file_get_contents($public.'/index.html');
+        self::assertStringContainsString('devmcp-theme/'.$sha.'/assets/bootstrap.bundle.min.js',$html);
+        self::assertStringContainsString('devmcp-theme/'.$sha.'/assets/fontawesome/css/all.min.css',$html);
+        self::assertSame(1,substr_count($html,'bootstrap.bundle.min.js'));
+        rename($public,$copy.'/prepared');
+        MacTheme::verify($copy.'/prepared',$sha,$expected);
+        file_put_contents($copy.'/prepared/devmcp-theme/current.css','stock');
+        $this->expectExceptionMessage('replaced the selected theme');
+        MacTheme::verify($copy.'/prepared',$sha,$expected);
+    }
+
+    public function testInvalidDistributionNeverBecomesAnInstallation(): void
+    {
+        $root = realpath($this->root);
+        $sha = str_repeat('a',40);
+        $package = ThemeInstaller::bundle($root.'/source',['bootstrap.min.css'],'demo','Cowprod/theme',$sha);
+        $package['distribution_sha256'] = str_repeat('0',64);
+        try {
+            (new ThemeInstaller())->receive($package,$root.'/target');
+            self::fail('Corrupt bundle accepted');
+        } catch (\RuntimeException $error) {
+            self::assertStringContainsString('checksum',$error->getMessage());
+        }
+        self::assertDirectoryDoesNotExist($root.'/target/devmcp-theme');
+        $this->expectExceptionMessage('Missing resource: icon.png');
+        ThemeInstaller::bundle($root.'/source',['bootstrap.min.css','icon.png'],'demo','Cowprod/theme',$sha);
+    }
+
     public function testInstallUpdateAndIdempotence(): void
     {
         $i=new ThemeInstaller();

@@ -9,6 +9,26 @@ use Symfony\Component\Process\Process;
 /** Trusted local Git source -> clean project Git repository; no shell interpreter. */
 final class ProjectTemplatePublisher
 {
+    /** Only the newly created repository is seeded, without a second registered workspace. */
+    public function initializeRemote(string $source, string $repository, string $sha, string $project): string
+    {
+        RemoteProjectPackage::projectId($project);
+        if ($repository !== 'Cowprod/'.$project) throw new InvalidArgumentException('Unexpected new repository');
+        $root = realpath(sys_get_temp_dir()).'/devmcp-template-'.bin2hex(random_bytes(12));
+        if (!mkdir($root,0700)) throw new RuntimeException('Cannot stage Cordova template');
+        try {
+            $clone = (new LocalWorkspaceProvisioner($root))->provision($project,$repository);
+            return $this->apply($source,$clone['workspace_path'],$sha,$project);
+        } finally {
+            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($iterator as $file) {
+                if ($file->isDir() && !$file->isLink()) rmdir($file->getPathname());
+                else unlink($file->getPathname());
+            }
+            rmdir($root);
+        }
+    }
+
     public function apply(string $source,string $target,string $sha,string $project,string $type="cordova"): string
     {
         if(!preg_match('/^[a-f0-9]{40}$/D',$sha) || !preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D',$project))

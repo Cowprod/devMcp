@@ -373,8 +373,11 @@ final class RemoteProjectQueue
                 $this->db->prepare("UPDATE dm_remote_project_job SET state='claimed',claimed_at=UTC_TIMESTAMP(6),
                     expires_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE) WHERE id=? AND state='queued'")->execute([$r['id']]);
             }
+            $request = $r === false ? null : json_decode($r['request_json'], true, 32, JSON_THROW_ON_ERROR);
+            // The follow-up is server-side. Do not send two packages in one agent poll.
+            unset($request['initial_theme']);
             $this->db->commit();
-            return $r === false ? null : json_decode($r['request_json'], true, 32, JSON_THROW_ON_ERROR);
+            return $request;
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
@@ -393,7 +396,7 @@ final class RemoteProjectQueue
             }
             if ($r['state'] === 'succeeded' || $r['state'] === 'failed') {
                 $stored = json_decode($r['result_json'], true, 32, JSON_THROW_ON_ERROR);
-                if ($r['operation'] === 'theme_install' && ($stored['receipt_hash'] ?? null) === hash('sha256', json_encode($result, JSON_THROW_ON_ERROR))) {
+                if (in_array($r['operation'], ['theme_install','create'], true) && ($stored['receipt_hash'] ?? null) === hash('sha256', json_encode($result, JSON_THROW_ON_ERROR))) {
                     $this->db->commit();
                     return;
                 }
@@ -417,6 +420,8 @@ final class RemoteProjectQueue
                 if (($data['deployment_id'] ?? null) !== $r['deployment_id']
                     || ($data['project_id'] ?? null) !== $r['project_id']
                     || ($data['theme_id'] ?? null) !== $theme || ($data['installed_sha'] ?? null) !== $sha
+                    || (isset($request['package']['distribution_sha256'])
+                        && ($data['distribution_sha256'] ?? null) !== $request['package']['distribution_sha256'])
                     || !$catalogue instanceof CowprodThemeCatalogue
                     || !$catalogue->confirmRemote($r['project_id'], $theme, $sha, $request['previous_selection'])) {
                     $result = ['ok'=>false, 'error'=>'Theme assignment changed or installation receipt invalid',
@@ -475,6 +480,12 @@ final class RemoteProjectQueue
             }
             $history?->archiver('dm_remote_project_job',$id);
             $this->creditWorkerTime($machine,$r,$history);
+            if ($r['operation'] === 'create' && ($result['ok'] ?? false) === true && isset($request['initial_theme'])) {
+                // Commit readiness and the dependent task together, once per creation.
+                $result['receipt_hash'] = hash('sha256', json_encode($result, JSON_THROW_ON_ERROR));
+                $queue = new self($this->db,$r['deployment_id']);
+                $result['data']['theme_job'] = $queue->enqueue($r['project_id'],'theme_install',$request['initial_theme']);
+            }
             $this->db->prepare('UPDATE dm_remote_project_job SET state=?,result_json=?,finished_at=UTC_TIMESTAMP(6) WHERE id=?')
                 ->execute([($result['ok'] ?? false) === true ? 'succeeded' : 'failed', json_encode($result, JSON_THROW_ON_ERROR), $id]);
             $this->db->commit();

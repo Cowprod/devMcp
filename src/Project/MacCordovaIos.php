@@ -44,6 +44,8 @@ final class MacCordovaIos
     /** @param callable(array,string):void $run */
     public static function prepare(string $snapshot,array $config,string $output,array $tools,array $environment,callable $run,string $platform='ios',?callable $copyHeartbeat=null): array
     {
+        if (!empty($tools['theme_pending']))
+            throw new RuntimeException('Selected theme not installed. Run theme_install and wait for job_status succeeded.');
         $relative=$config['path']==='.'?'':$config['path'];
         $original=$snapshot.($relative===''?'':'/'.$relative);
         if(!is_dir($original)||is_link($original)||realpath($original)!==$original)throw new RuntimeException('Cordova project directory is unavailable');
@@ -73,9 +75,11 @@ final class MacCordovaIos
         // Restore the explicitly requested platform with its versioned hooks.
         if (isset($tools['theme_workspace'], $tools['theme_sha'])) {
             require_once __DIR__.'/MacTheme.php';
-            MacTheme::apply($tools['theme_workspace'], $tools['theme_sha'], $root.'/www');
+            $expectedManifest = MacTheme::prepare($tools['theme_workspace'], $tools['theme_sha'], $root);
         }
         $run([$node,$cordova,'prepare',$platform,'--no-telemetry'],$root);
+        if (isset($tools['theme_workspace'], $tools['theme_sha']))
+            MacTheme::verify($root.'/www', $tools['theme_sha'], $expectedManifest);
         if(isset($config['verify_script']))$run([$node,$npm,'run',$config['verify_script']],$root);
         if($platform==='android')return ['root'=>$root,'container'=>$root.'/platforms/android'];
         $containers=glob($root.'/platforms/ios/*.xcworkspace')?:[];

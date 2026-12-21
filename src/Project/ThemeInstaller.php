@@ -7,6 +7,86 @@ use RuntimeException;
 /** Installs from an already trusted, locally built distribution. Never executes theme code. */
 final class ThemeInstaller
 {
+    private static function validatePath(string $path): void
+    {
+        if (!preg_match('~^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$~D', $path) || in_array('..', explode('/', $path), true)) throw new RuntimeException('Invalid resource path');
+        if (!preg_match('~\.(css|js|woff2?|ttf|otf|eot|png|jpe?g|webp|ico)$~iD', $path) || preg_match('~\.(php[0-9]*|phtml|phar|cgi|pl|asp[x]?)(\.|/)~i', $path)) throw new RuntimeException('Unsupported asset type');
+        RemoteProjectPackage::path($path);
+    }
+
+    private static function resources(string $source, array $resources): array
+    {
+        $files = [];
+        foreach ($resources as $path) {
+            self::validatePath($path);
+            $file = $source.'/'.$path;
+            if (realpath($file) !== $file || !is_file($file) || !filesize($file))
+                throw new RuntimeException('Missing resource: '.$path.' (generate the theme distribution on the source host first)');
+            $files[$path] = $file;
+        }
+        if (!$files) throw new RuntimeException('Empty distribution');
+        ksort($files);
+        return $files;
+    }
+
+    /** Package only the built assets, never npm scripts, credentials or theme source. */
+    public static function bundle(string $source, array $resources, string $project, string $repository, string $sha): array
+    {
+        $package = ['project_id'=>$project,'repository'=>$repository,'revision'=>$sha,'files'=>[]];
+        $hashes = [];
+        foreach (self::resources($source, $resources) as $path=>$file) {
+            $bytes = file_get_contents($file);
+            if ($bytes === false) throw new RuntimeException('Unreadable theme asset: '.$path);
+            $hashes[$path] = hash('sha256', $bytes);
+            $package['files'][] = ['path'=>$path,'mode'=>'100644','base64'=>base64_encode($bytes),
+                'object'=>sha1('blob '.strlen($bytes)."\0".$bytes)];
+        }
+        if (!isset($hashes['bootstrap.min.css'])) throw new RuntimeException('Missing Bootstrap theme stylesheet');
+        $package['distribution_sha256'] = hash('sha256', json_encode(['sha'=>$sha,'files'=>$hashes], JSON_THROW_ON_ERROR));
+        if (strlen(json_encode($package, JSON_THROW_ON_ERROR)) > 16*1024*1024-8192)
+            throw new RuntimeException('Generated theme exceeds the agent poll response capacity');
+        return RemoteProjectPackage::validate($package, true);
+    }
+
+    public function receive(array $package, string $destination): array
+    {
+        RemoteProjectPackage::validate($package, true);
+        $sha = $package['revision'];
+        $hashes = [];
+        foreach ($package['files'] ?? [] as $asset) {
+            self::validatePath($asset['path']);
+            $bytes = base64_decode($asset['base64'], true);
+            if ($bytes === '' || $asset['mode'] !== '100644') throw new RuntimeException('Invalid theme asset');
+            $hashes[$asset['path']] = hash('sha256', $bytes);
+        }
+        ksort($hashes);
+        $digest = hash('sha256', json_encode(['sha'=>$sha,'files'=>$hashes], JSON_THROW_ON_ERROR));
+        if (!isset($hashes['bootstrap.min.css']) || ($package['distribution_sha256'] ?? null) !== $digest)
+            throw new RuntimeException('Invalid theme distribution checksum');
+        $stage = $destination.'/.incoming-'.bin2hex(random_bytes(12));
+        if (!mkdir($stage,0700)) throw new RuntimeException('Cannot stage theme distribution');
+        try {
+            foreach ($package['files'] as $asset) {
+                $path = $stage.'/'.$asset['path'];
+                if (!is_dir(dirname($path)) && !mkdir(dirname($path),0700,true))
+                    throw new RuntimeException('Cannot stage theme directory');
+                $bytes = base64_decode($asset['base64'],true);
+                if (file_put_contents($path,$bytes) !== strlen($bytes)) throw new RuntimeException('Cannot stage theme file');
+            }
+            $result = $this->install($stage,$destination,$sha,array_keys($hashes));
+            if (hash_file('sha256',$result['directory'].'/.manifest.json') !== $digest)
+                throw new RuntimeException('Installed distribution checksum mismatch');
+            return $result + ['distribution_sha256'=>$digest,'resource_count'=>count($hashes)];
+        } finally {
+            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($stage,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($iterator as $file) {
+                if ($file->isDir() && !$file->isLink()) rmdir($file->getPathname());
+                else unlink($file->getPathname());
+            }
+            rmdir($stage);
+        }
+    }
+
     public function install(string $source, string $destination, string $sha, array $resources, string $namespace = 'devmcp-theme'): array
     {
         if (!preg_match('/^[a-f0-9]{40}$/D', $sha)) throw new RuntimeException('Invalid SHA');
@@ -22,16 +102,7 @@ final class ThemeInstaller
         if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Cannot lock theme directory');
         $stage = null;
         try {
-            $files = [];
-            foreach ($resources as $path) {
-                if (!is_string($path) || !preg_match('~^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$~D', $path) || in_array('..', explode('/', $path), true)) throw new RuntimeException('Invalid resource path');
-                if (!preg_match('~\.(css|js|woff2?|ttf|otf|eot|png|jpe?g|webp|ico)$~iD', $path) || preg_match('~\.(php[0-9]*|phtml|phar|cgi|pl|asp[x]?)(\.|/)~i', $path)) throw new RuntimeException('Unsupported asset type');
-                $file = realpath($source . '/' . $path);
-                if ($file === false || !str_starts_with($file, $source . '/') || !is_file($file)) throw new RuntimeException('Missing resource: ' . $path);
-                $files[$path] = $file;
-            }
-            if (!$files) throw new RuntimeException('Empty distribution');
-            ksort($files);
+            $files = self::resources($source, $resources);
             $hashes = array_map(static fn($file) => hash_file('sha256', $file), $files);
             $manifest = json_encode(['sha'=>$sha,'files'=>$hashes], JSON_THROW_ON_ERROR);
             $target = $root . '/' . $sha;
