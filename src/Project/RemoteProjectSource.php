@@ -13,7 +13,7 @@ final class RemoteProjectSource
 {
     public function __construct(private readonly string $root) {}
 
-    public function snapshot(string $project, string $repository, ?string $revision = null, bool $allowBranchCommit = false, bool $external = false): array
+    public function snapshot(string $project, string $repository, ?string $revision = null, bool $allowBranchCommit = false, bool $external = false, bool $localBuild = false): array
     {
         RemoteProjectPackage::projectId($project);
         if (!is_dir($this->root) && !mkdir($this->root, 0700, true)) {
@@ -24,14 +24,14 @@ final class RemoteProjectSource
             throw new RuntimeException('Source cache lock unavailable');
         }
         try {
-            return $this->capture($project, $repository, $revision, $allowBranchCommit, $external);
+            return $this->capture($project, $repository, $revision, $allowBranchCommit, $external, $localBuild);
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);
         }
     }
 
-    private function capture(string $project, string $repository, ?string $revision, bool $allowBranchCommit, bool $external): array
+    private function capture(string $project, string $repository, ?string $revision, bool $allowBranchCommit, bool $external, bool $localBuild): array
     {
         RemoteProjectPackage::projectId($project);
         if (preg_match('~^Cowprod/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$~D', $repository) !== 1) {
@@ -89,14 +89,14 @@ final class RemoteProjectSource
             $path = RemoteProjectPackage::path($match[3]);
             $size = (int) $this->git($checkout, ['cat-file', '-s', $match[2]]);
             $bytes += $size;
-            if ($bytes > RemoteProjectPackage::MAX_BYTES || count($files) >= 1000) {
+            if (!$localBuild && ($bytes > RemoteProjectPackage::MAX_BYTES || count($files) >= 1000)) {
                 throw new RemoteProjectSourceException('SOURCE_SNAPSHOT_TOO_LARGE', 'Project source snapshot exceeds the declared workspace byte or file count limit.');
             }
             $body = $this->git($checkout, ['cat-file', 'blob', $match[2]], false);
             $files[] = ['path' => $path, 'mode' => $match[1], 'object' => $match[2], 'base64' => base64_encode($body)];
         }
         return RemoteProjectPackage::validate(['project_id' => $project,
-            'repository' => $repository, 'revision' => $revision, 'files' => $files]);
+            'repository' => $repository, 'revision' => $revision, 'files' => $files], localBuild:$localBuild);
     }
 
     private function git(string $cwd, array $args, bool $trim = true, array $allowedExitCodes = [0]): string

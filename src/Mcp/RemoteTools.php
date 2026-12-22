@@ -401,12 +401,23 @@ final class RemoteTools
         throw new ToolCallException(json_encode(['code'=>$code,'message'=>$message]+$details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
-    public function mobileMachines(string $type): array
+    public function localAndroidEnabled(): bool
     {
-        $capability = $type==='ios' ? 'cordova_ios' : 'cordova_android';
+        $capabilities = (new \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities($this->db))->all();
+        return $capabilities['local']['cordova_android'] ?? false;
+    }
+
+    public function workspaceAgents(?string $type): array
+    {
+        $filter = match ($type) {
+            'ios'=>"os_family='macos' AND cordova_ios=1",
+            'android'=>"os_family='macos' AND cordova_android=1",
+            null=>"hosting=1 OR (os_family='macos' AND (cordova_ios=1 OR cordova_android=1))",
+            default=>'hosting=1',
+        };
         return $this->db->query("SELECT id,name FROM dm_machine JOIN dm_machine_capability ON machine_key=dm_machine.id
-            WHERE $capability=1 AND status='active'
-            AND os_family='macos' AND agent_version LIKE 'projects-v1:%' ORDER BY name,id")->fetchAll(PDO::FETCH_ASSOC);
+            WHERE ($filter) AND status='active' AND os_family IN ('linux','macos')
+            AND agent_version LIKE 'projects-v1:%' ORDER BY name,id")->fetchAll(PDO::FETCH_ASSOC);
     }
 
     public function signingTeams(string $machine): array

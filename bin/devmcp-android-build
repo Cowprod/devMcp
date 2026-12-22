@@ -18,7 +18,7 @@ try{
     if($record['state']!=='active'||$record['machine']!==gethostname()||!$record['actions_enabled']||$record['workspace_path']!==getcwd())throw new RuntimeException('Active local project required');
     $profile='/etc/devmcp/android-runtime.php';if(!is_file($profile)||is_link($profile)||fileowner($profile)!==0)throw new RuntimeException('Machine Android runtime not installed');
     $tools=require $profile;
-    $package=(new RemoteProjectSource('/var/lib/devmcp/remote-sources'))->snapshot($id,$record['repository'],$argv[1]);
+    $package=(new RemoteProjectSource('/var/lib/devmcp/remote-sources'))->snapshot($id,$record['repository'],$argv[1],localBuild:true);
     $workspace=LocalAndroidBuild::ROOT.'/'.$id;LocalAndroidBuild::stagePackage($workspace,$package);
     $android=json_decode(file_get_contents($workspace.'/releases/'.$argv[1].'/.devmcp/android.json'),true,32,JSON_THROW_ON_ERROR);
     if(($android['backend_required']??false)===true)$tools=array_replace($tools,LocalAndroidBuild::backend($id,$argv[1]));

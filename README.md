@@ -6,17 +6,17 @@ Le but est de permettre à ChatGPT de piloter les opérations de développement 
 
 ## Créer un projet
 
-Commencer par `project_plan` avec le nom seul ou les choix déjà connus. Cet outil en lecture seule renvoie les questions à poser ensemble. Toujours demander la charte si elle manque, y compris pour le web. À chaque réponse, transmettre de nouveau les choix connus. Quand le résultat est `ready`, présenter le récapitulatif puis, après accord, transmettre `create_arguments` à `project_create`.
+Commencer par `project_plan` avec le nom seul ou les choix déjà connus. Cet outil en lecture seule renvoie les questions à poser ensemble. Demander la charte et la machine des sources si elles manquent. TouchDeck correspond à `local`. Proposer les agents compatibles du registre. À chaque réponse, transmettre de nouveau les choix connus. Quand le résultat est `ready`, présenter le récapitulatif puis, après accord, transmettre `create_arguments` à `project_create`.
 
 | Type | Initialisation | Choix à compléter |
 |---|---|---|
-| html | Page statique dans public/ | Charte, serveur local par défaut |
-| php | Socle PHP Cowprod | Charte, initialisation locale |
-| node | server.js, package.json et page publique | Charte, serveur local par défaut |
-| ios | Cordova et .devmcp/ios.json | Charte et Team Apple |
-| android | Cordova et .devmcp/android.json | Charte |
+| html | Page statique dans public/ | Charte et machine |
+| php | Socle PHP Cowprod | Charte et machine |
+| node | server.js, package.json et page publique | Charte et machine |
+| ios | Cordova et .devmcp/ios.json | Charte, machine et Team Apple |
+| android | Cordova et .devmcp/android.json | Charte et machine |
 
-Le seul Mac compatible est proposé automatiquement. S’il en existe plusieurs, demander la machine. Pour iOS, le nom unique de la Team ou son identifiant est résolu dans le dernier inventaire connu du Mac. Le contrôle final de signature reste effectué lors du build. Aucune compilation au moment de la création.
+Le choix de la machine reste explicite même avec un seul agent. Un projet mobile peut garder ses sources sur TouchDeck. TouchDeck compile Android localement si la capacité est activée. La signature iOS nécessite un Mac. La création locale ne provisionne aucun agent de compilation. Pour iOS, le nom unique de la Team ou son identifiant est résolu dans le dernier inventaire connu du Mac. Le contrôle final de signature reste effectué lors du build. Aucune compilation au moment de la création.
 
 Exemple pour les clients qui utilisent directement le type historique `cordova` avec la charte par défaut du catalogue.
 

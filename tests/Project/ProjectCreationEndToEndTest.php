@@ -106,6 +106,9 @@ final class ProjectCreationEndToEndTest extends TestCase
         foreach (SqlProjectConfiguration::DEFAULT_ACTIONS as $name) {
             $insert->execute([$name, json_encode($templates[$name], JSON_THROW_ON_ERROR)]);
         }
+        $this->db->exec("ALTER TABLE dm_machine ADD COLUMN os_family TEXT;
+            ALTER TABLE dm_machine ADD COLUMN agent_version TEXT;
+            CREATE TABLE dm_machine_capability(machine_key TEXT,cordova_ios INT,cordova_android INT,hosting INT);");
         $this->db->exec("CREATE TABLE dm_theme(id TEXT,name TEXT,project TEXT,repository TEXT,preview TEXT,is_default INT);
             INSERT INTO dm_theme VALUES ('blue','Blue','blue-theme','','',1);
             CREATE TABLE dm_project_theme(project_id TEXT,theme_id TEXT,installed_sha TEXT);");
@@ -316,30 +319,42 @@ final class ProjectCreationEndToEndTest extends TestCase
 
     public function testGuidedMobileChoicesAreReadOnlyAndSpecificToPlatform(): void
     {
-        $this->db->exec("ALTER TABLE dm_machine ADD COLUMN os_family TEXT;
-            ALTER TABLE dm_machine ADD COLUMN agent_version TEXT;
-            INSERT INTO dm_machine VALUES ('m','Build Mac','active','macos','projects-v1:fixture');
-            CREATE TABLE dm_machine_capability(machine_key TEXT,cordova_ios INT,cordova_android INT);
-            INSERT INTO dm_machine_capability VALUES ('m',1,1);
+        $this->db->exec("INSERT INTO dm_machine VALUES ('m','Build Mac','active','macos','projects-v1:fixture'),
+            ('l','Server','active','linux','projects-v1:fixture'),('off','Offline','disabled','linux','projects-v1:fixture');
+            INSERT INTO dm_machine_capability VALUES ('m',1,1,1),('l',0,0,1),('off',0,0,1),('local',0,1,1);
             CREATE TABLE dm_remote_project_job(id TEXT,machine_id TEXT,operation TEXT,state TEXT,finished_at TEXT,result_json TEXT)");
         $teams = [['name'=>'Example','id'=>'ABCDE12345'],['name'=>'Other','id'=>'ZZZZZ99999']];
         $this->db->prepare("INSERT INTO dm_remote_project_job VALUES ('j','m','ios_capabilities','succeeded',datetime('now'),?)")
             ->execute([json_encode(['data'=>['signing_teams'=>$teams]])]);
         $plan = $this->callMcp('project_plan',['name'=>'New App'])['result']['structuredContent'];
-        self::assertSame(['project_type','theme'],array_keys($plan['questions']));
+        self::assertSame(['project_type','theme','machine'],array_keys($plan['questions']));
         self::assertArrayNotHasKey('create_arguments',$plan);
         $ios = $this->tools->projectPlan('New App','ios');
-        self::assertSame(['theme','team_id'],array_keys($ios['questions']));
+        self::assertSame(['theme','machine','team_id'],array_keys($ios['questions']));
         self::assertSame($teams,$ios['questions']['team_id']['choices']);
+        self::assertSame(['TouchDeck','Build Mac'],$ios['questions']['machine']['choices']);
+        $local = $this->tools->projectPlan('New App','ios','TouchDeck','blue','Example');
+        self::assertSame('local',$local['create_arguments']['machine']);
+        self::assertSame('ABCDE12345',$local['create_arguments']['team_id']);
+        self::assertSame(['Build Mac'],$local['notes']['build_agents']);
+        foreach (['html','php','node'] as $type) {
+            $web = $this->tools->projectPlan('New App',$type,theme:'blue');
+            self::assertSame(['TouchDeck','Build Mac','Server'],$web['questions']['machine']['choices']);
+            self::assertSame('Server',$this->tools->projectPlan('New App',$type,'server','blue')['create_arguments']['machine']);
+            self::assertSame('needs_input',$this->tools->projectPlan('New App',$type,'Offline','blue')['state']);
+        }
         $android = $this->tools->projectPlan('New App','android');
-        self::assertSame(['theme'],array_keys($android['questions']));
-        self::assertSame('ready',$this->tools->projectPlan('New App','android',theme:'blue')['state']);
-        self::assertSame('needs_input',$this->tools->projectCreate('new-app',confirmation:'CREATE_PROJECT',project_type:'ios',theme:'blue',team_id:'Unknown')['state']);
-        $plan = $this->tools->projectPlan('New App','ios',theme:'Blue',team_id:'EXAMPLE');
+        self::assertSame(['TouchDeck','Build Mac'],$android['notes']['build_agents']);
+        self::assertSame(['TouchDeck'],$this->tools->projectPlan('New App','android','TouchDeck','blue')['notes']['build_agents']);
+        self::assertSame(['Build Mac'],$this->tools->projectPlan('New App','android','Build Mac','blue')['notes']['build_agents']);
+        self::assertSame(['theme','machine'],array_keys($android['questions']));
+        self::assertSame('ready',$this->tools->projectPlan('New App','android','Build Mac',theme:'blue')['state']);
+        self::assertSame('needs_input',$this->tools->projectCreate('new-app',confirmation:'CREATE_PROJECT',project_type:'ios',machine:'Build Mac',theme:'blue',team_id:'Unknown')['state']);
+        $plan = $this->tools->projectPlan('New App','ios','Build Mac',theme:'Blue',team_id:'EXAMPLE');
         self::assertEquals(['project_id'=>'new-app','project_type'=>'ios','machine'=>'Build Mac','theme'=>'blue',
             'team_id'=>'ABCDE12345','confirmation'=>'CREATE_PROJECT'],$plan['create_arguments']);
         $this->db->exec('UPDATE dm_machine_capability SET cordova_android=0');
-        self::assertSame('blocked',$this->tools->projectPlan('New App','android')['state']);
+        self::assertSame(['TouchDeck'],$this->tools->projectPlan('New App','android')['questions']['machine']['choices']);
         self::assertSame(0,$this->githubCalls);
     }
 
@@ -359,7 +374,7 @@ final class ProjectCreationEndToEndTest extends TestCase
         (new Process(['git','add','.'],$src))->mustRun();
         (new Process(['git','-c','user.name=Test','-c','user.email=test@example.com','commit','-m','Blue'],$src))->mustRun();
         $this->db->prepare("INSERT INTO dm_local_project_config VALUES ('blue-theme',?)")->execute([json_encode(['root'=>$src,'actions'=>[]])]);
-        $plan = $this->tools->projectPlan('Bakery E2E','node',theme:'blue');
+        $plan = $this->tools->projectPlan('Bakery E2E','node','TouchDeck',theme:'blue');
         $created = $this->callMcp('project_create',$plan['create_arguments'])['result']['structuredContent'];
         self::assertSame('active',$created['state'],json_encode($created));
         self::assertSame(1,$this->githubCalls);
@@ -372,9 +387,9 @@ final class ProjectCreationEndToEndTest extends TestCase
         $publisher = new \Cowprod\DevMcp\Project\ProjectTemplatePublisher();
         foreach (['html','node','php'] as $type) {
             $missing = $this->tools->projectCreate('bakery-e2e',confirmation:'CREATE_PROJECT',project_type:$type);
-            self::assertSame(['theme'],array_keys($missing['questions']));
+            self::assertSame(['theme','machine'],array_keys($missing['questions']));
             self::assertSame(0,$this->githubCalls);
-            $plan = $this->tools->projectPlan('Bakery E2E',$type,theme:'blue');
+            $plan = $this->tools->projectPlan('Bakery E2E',$type,'local',theme:'blue');
             self::assertSame('ready',$plan['state']);
             self::assertSame('local',$plan['create_arguments']['machine']);
             if ($type==='php') continue;

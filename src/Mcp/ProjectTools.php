@@ -257,6 +257,9 @@ final class ProjectTools
         $blocked = [];
         $notes = [];
         $mobile = in_array($project_type,['ios','android'],true);
+        $machine = trim((string)$machine);
+        if (in_array(strtolower($machine),['local','touchdeck',strtolower((string)gethostname())],true))
+            $machine = 'local';
         if ($id === '' || strlen($id)>(($mobile || ($machine && $machine!=='local')) ? 48 : 64))
             $questions['name'] = ['ask'=>'Quel nom court utiliser pour le dépôt ?'];
         elseif (isset($this->projects->all()[$id]))
@@ -281,35 +284,50 @@ final class ProjectTools
             $questions = ['project_type'=>['ask'=>'Quel type de projet veux-tu créer ?', 'choices'=>self::GUIDED_TYPES]] + $questions;
         } else {
             $answers['project_type'] = $project_type;
-            if (!$mobile) {
-                $answers['machine'] = $machine ?: 'local';
-                if ($project_type==='php' && $answers['machine']!=='local')
-                    $questions['machine'] = ['ask'=>'Initialiser le socle PHP sur TouchDeck avant le déploiement distant ?', 'choices'=>['local']];
-            } else {
-                $machines = $this->remoteTools?->mobileMachines($project_type) ?? [];
-                $matches = array_values(array_filter($machines,static fn($m)=>!$machine || $m['id']===$machine || strcasecmp($m['name'],$machine)===0));
-                if (!$machines) $blocked[] = 'Aucun agent Mac compatible enregistré.';
-                elseif (count($matches)!==1)
-                    $questions['machine'] = ['ask'=>'Quel Mac utiliser ?', 'choices'=>array_column($machines,'name')];
-                else $answers['machine'] = $matches[0]['name'];
-
-                if ($project_type==='ios' && isset($answers['machine'])) {
-                    $inventory = $this->remoteTools->signingTeams($matches[0]['id']);
-                    $teams = $inventory['teams'];
-                    $chosen = array_values(array_filter($teams,static fn($t)=>$team_id!==null &&
-                        (strcasecmp($t['id'],$team_id)===0 || strcasecmp($t['name'],$team_id)===0)));
-                    if (!$teams) $blocked[] = 'Inventaire Apple indisponible. Actualiser ios.capabilities sur ce Mac.';
-                    elseif (count($chosen)!==1)
-                        $questions['team_id'] = ['ask'=>'Quelle Team Apple utiliser pour signer ?', 'choices'=>$teams];
-                    else {
-                        $answers['team_id'] = $chosen[0]['id'];
-                        $notes['apple_team'] = $chosen[0]['name'];
-                    }
+        }
+        $machines = $this->remoteTools?->workspaceAgents($project_type) ?? [];
+        $matches = array_values(array_filter($machines,static fn($m)=>
+            $m['id']===$machine || strcasecmp($m['name'],$machine)===0));
+        $names = array_count_values(array_map('strtolower',array_column($machines,'name')));
+        $label = static fn($m)=>$names[strtolower($m['name'])]>1 ||
+            in_array(strtolower($m['name']),['local','touchdeck'],true) ? $m['id'] : $m['name'];
+        if ($machine==='local') $answers['machine']='local';
+        elseif ($machine!=='' && count($matches)===1) $answers['machine']=$label($matches[0]);
+        else $questions['machine'] = [
+            'ask'=>'Où conserver les sources du projet, sur TouchDeck ou sur quel agent ?',
+            'choices'=>['TouchDeck',...array_map($label,$machines)],
+        ];
+        if ($machine==='local') $notes['workspace']='TouchDeck';
+        if ($mobile) {
+            // The workspace can be local even when signing is only available on a Mac.
+            $builders = $machine!=='local' && count($matches)===1 ? $matches : $machines;
+            $notes['build_agents'] = array_map($label,$builders);
+            if ($project_type==='android' && $this->remoteTools?->localAndroidEnabled()) {
+                if ($machine==='local') $notes['build_agents']=['TouchDeck'];
+                if (!isset($answers['machine'])) $notes['build_agents']=['TouchDeck',...array_map($label,$machines)];
+                if ($machine==='local') $notes['build']='Compilation Android locale sur TouchDeck via android.build.';
+            } elseif ($machine==='local') {
+                $notes['build']='Le choix de TouchDeck ne crée pas de déploiement sur un agent de compilation.';
+            }
+            if ($project_type==='ios') {
+                $teams = [];
+                foreach ($builders as $builder) {
+                    $inventory = $this->remoteTools->signingTeams($builder['id']);
+                    foreach ($inventory['teams'] as $team) $teams[$team['id']]=$team;
                     if ($inventory['status']!=='current') $notes['signing'] = 'Dernier inventaire connu. Vérification sur le Mac à la signature.';
                 }
+                $chosen = array_values(array_filter($teams,static fn($t)=>$team_id!==null &&
+                    (strcasecmp($t['id'],$team_id)===0 || strcasecmp($t['name'],$team_id)===0)));
+                if (!$teams) $blocked[] = 'Inventaire Apple indisponible. Actualiser ios.capabilities sur un Mac compatible.';
+                elseif (count($chosen)!==1)
+                    $questions['team_id'] = ['ask'=>'Quelle Team Apple utiliser pour signer ?', 'choices'=>array_values($teams)];
+                else {
+                    $answers['team_id'] = $chosen[0]['id'];
+                    $notes['apple_team'] = $chosen[0]['name'];
+                }
             }
-            if ($project_type!=='ios' && $team_id!==null) $blocked[] = 'La Team Apple concerne uniquement iOS.';
         }
+        if ($project_type!==null && $project_type!=='ios' && $team_id!==null) $blocked[] = 'La Team Apple concerne uniquement iOS.';
         $state = $blocked ? 'blocked' : ($questions ? 'needs_input' : 'ready');
         $result = ['state'=>$state,'summary'=>$answers,'questions'=>$questions,'blocked'=>$blocked,'notes'=>$notes,
             'instruction'=>match($state) {
@@ -325,7 +343,7 @@ final class ProjectTools
         ?string $project_type = null, ?string $template_sha = null, ?string $theme = null, ?string $team_id = null): array
     {
         if ($confirmation !== 'CREATE_PROJECT') throw new InvalidArgumentException('Confirmation explicite requise');
-        if ($project_type===null && $description==='') return $this->projectPlan($project_id);
+        if ($project_type===null && $description==='') return $this->projectPlan($project_id,null,$machine,$theme,$team_id);
         $project_type ??= 'generic'; // Legacy admin client supplies a description and no type.
         if (in_array($project_type,self::GUIDED_TYPES,true)) {
             $guide = $this->projectPlan($project_id,$project_type,$machine,$theme,$team_id);
@@ -410,16 +428,10 @@ final class ProjectTools
         if (!in_array($project_type, ['generic', 'php', 'cordova','html','node'], true) || (in_array($project_type,['generic','html','node'],true) && $template_sha !== null)) {
             throw new InvalidArgumentException('Type de projet ou révision de socle invalide');
         }
-        if ($machine !== 'local' && $machine !== gethostname()) {
-            if ($project_type === 'php') {
-                throw new InvalidArgumentException('Initialiser le dépôt PHP avec le socle sur le serveur, puis le déployer sur la machine distante');
-            }
-            return $this->projectCreateRemote($project_id, $description, $machine, $confirmation, $plan, $project_type);
-        }
         if ($confirmation !== 'CREATE_PROJECT') {
             throw new InvalidArgumentException('Confirmation explicite requise');
         }
-        if ($this->githubCreator === null || $this->localProvisioner === null
+        if ($this->githubCreator === null || ($machine==='local' && $this->localProvisioner === null)
             || $this->provisioning === null || $this->remoteTools === null) {
             throw new InvalidArgumentException('Creation integree non configuree');
         }
@@ -431,7 +443,11 @@ final class ProjectTools
             $sSource = $this->localActionProject($aModele['source_project'])->root;
             $oSocle = new \Cowprod\DevMcp\Project\CowprodPhpSocle();
             $oSocle->verifier($oSocle->lire($sSource, $template_sha));
+            $plan['source']=$sSource;
+            $plan['revision']=$template_sha;
         }
+        if ($machine !== 'local' && $machine !== gethostname())
+            return $this->projectCreateRemote($project_id, $description, $machine, $confirmation, $plan, $project_type);
         $repository = $this->githubCreator->organization() . '/' . $project_id;
         $this->provisioning->assertLocalProjectCreationReady();
         // Validate all local and central preconditions before GitHub mutation.
@@ -493,7 +509,7 @@ final class ProjectTools
             $stage = 'template_publish';
             try {
                 $this->templateSelect($project_id, $plan['template'] ?? 'php-cowprod');
-                $aGeneration['template'] = $this->templateApply($project_id, $template_sha);
+                $aGeneration['template'] = $this->applyProjectTemplate($project_id, $template_sha, $plan['team_id'] ?? null);
                 if ($plan !== null) {
                     $stage = 'theme_publish';
                     $this->themeSelect($project_id,$plan['theme_id']);
@@ -562,7 +578,21 @@ final class ProjectTools
         $initialTheme = null;
         $created = [];
         try {
-            if (in_array($type,['html','node'],true)) {
+            if ($type==='php') {
+                $stage = 'template_publish';
+                $templates = $this->templateCatalogue();
+                $templates->select($project_id,'php-cowprod');
+                $this->themeCatalogue()->select($project_id,$plan['theme_id']);
+                $created['template'] = $templates->apply($project_id,$plan['revision'],
+                    static function (array $meta) use ($plan,$project_id,$repository): string {
+                        if ($meta['project_type']!=='php' || $meta['id']!=='php-cowprod')
+                            throw new InvalidArgumentException('PHP template changed during creation');
+                        return (new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->initializeRemote(
+                            $plan['source'],$repository,$plan['revision'],$project_id,null,'php',$plan['web']);
+                    });
+                $created['theme']=$this->confirmWebTheme($project_id,$plan,$created['template']['applied_sha']);
+                $stage = 'remote_source_snapshot';
+            } elseif (in_array($type,['html','node'],true)) {
                 $stage = 'template_publish';
                 $this->themeCatalogue()->select($project_id,$plan['theme_id']);
                 $created['template'] = (new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->initializeRemote(
@@ -1137,14 +1167,19 @@ final class ProjectTools
     }
     public function templateApply(string $project,string $sha): array
     {
+        return $this->applyProjectTemplate($project,$sha,null);
+    }
+
+    private function applyProjectTemplate(string $project,string $sha,?string $team): array
+    {
         try{
-            $result = $this->templateCatalogue()->apply($project, $sha, function (array $meta) use ($project, $sha): string {
+            $result = $this->templateCatalogue()->apply($project, $sha, function (array $meta) use ($project, $sha, $team): string {
                 if (!in_array($meta['project_type'], ['cordova', 'php'], true))
                     throw new InvalidArgumentException('Template type is not yet supported');
                 $source = $this->localActionProject($meta['source_project']);
                 $target = $this->localActionProject($project);
                 return (new \Cowprod\DevMcp\Project\ProjectTemplatePublisher())->apply(
-                    $source->root, $target->root, $sha, $project, $meta['project_type']
+                    $source->root, $target->root, $sha, $project, $meta['project_type'], $team
                 );
             });
             $revision = $result['applied_sha'];

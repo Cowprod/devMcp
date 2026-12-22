@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace Cowprod\DevMcp\Tests\Project;
-use Cowprod\DevMcp\Project\{LocalAndroidBuild,IosArtifactStore,CordovaAndroidRuntime};
+use Cowprod\DevMcp\Project\{RemoteProjectPackage,LocalAndroidBuild,IosArtifactStore,CordovaAndroidRuntime};
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 final class LocalAndroidBuildTest extends TestCase
@@ -10,6 +10,16 @@ final class LocalAndroidBuildTest extends TestCase
     {
         self::assertSame('machine',CordovaAndroidRuntime::configuration(['kind'=>'cordova','path'=>'mobile','toolchain'=>'machine'])['toolchain']);
         self::expectException(RuntimeException::class);CordovaAndroidRuntime::configuration(['kind'=>'cordova','path'=>'mobile','toolchain'=>'machine','java_home'=>'/tmp/java']);
+    }
+    public function testLocalAndroidSourcesDoNotUseAgentTransportLimits():void
+    {
+        $body=str_repeat('a',RemoteProjectPackage::MAX_BYTES+1);
+        $package=['project_id'=>'app','repository'=>'Cowprod/app','revision'=>str_repeat('a',40),
+            'files'=>[['path'=>'public/logo.png','mode'=>'100644','base64'=>base64_encode($body),
+                'object'=>sha1('blob '.strlen($body)."\0".$body)]]];
+        self::assertSame($package,RemoteProjectPackage::validate($package,localBuild:true));
+        $this->expectException(\InvalidArgumentException::class);
+        RemoteProjectPackage::validate($package);
     }
     public function testBackendUsesTheActualRunningProcessProjectAndCommit():void
     {

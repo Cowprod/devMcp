@@ -12,7 +12,7 @@ final class LocalAndroidBuild extends RemoteProjectRuntime
     public static function stagePackage(string $workspace,array $package): void
     {
         static::directory($workspace);static::directory($workspace.'/releases');
-        static::stage($workspace,RemoteProjectPackage::validate($package));
+        static::stage($workspace,RemoteProjectPackage::validate($package,localBuild:true));
     }
     public static function backend(string $project,string $revision): array
     {

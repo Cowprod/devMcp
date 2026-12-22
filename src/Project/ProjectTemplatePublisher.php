@@ -19,6 +19,16 @@ final class ProjectTemplatePublisher
         try {
             $clone = (new LocalWorkspaceProvisioner($root))->provision($project,$repository);
             if (in_array($type,['html','node'],true)) return $this->web($clone['workspace_path'],$project,$type,$assets);
+            if ($type==='php') {
+                $root = $clone['workspace_path'];
+                $this->apply($source,$root,$sha,$project,'php');
+                $installer = new ThemeInstaller();
+                // The PHP socle already ships JS and webfonts and does not use a native app icon.
+                $installer->install($assets['distribution'],$root.'/public',$assets['sha'],['bootstrap.min.css']);
+                if (!$installer->activate($root.'/public',$assets['sha'])['page_linked'])
+                    throw new RuntimeException('Missing PHP theme link');
+                return $this->publishTheme($root,$assets['sha']);
+            }
             return $this->apply($source,$clone['workspace_path'],$sha,$project,'cordova',$team);
         } finally {
             $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
