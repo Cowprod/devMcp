@@ -1,0 +1,84 @@
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import tempfile
+import unittest
+from urllib.parse import parse_qs
+
+from aiohttp.test_utils import TestClient, TestServer
+from portal import create, ORIGIN, sign, valid
+from publish import configure, publish
+
+
+class TestPortal(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.folder = self.root/'demo'
+        self.pin = configure(self.folder, True)
+        self.client = TestClient(TestServer(create(self.root)))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+
+    def build(self, i, target='device', good=True):
+        job = f'{i:032x}'
+        token = f'{i:064x}'
+        data = b'fixture'
+        a = dict(target=target,signed=True,size=len(data),title='Demo',version=str(i),
+                 sha256=hashlib.sha256(data).hexdigest(),bundle_id='net.example.demo')
+        r = dict(artifact=a, token=token, job_id=job, project_id='demo', created_at=f'2026-12-{i:02}T00:00:00Z')
+        (self.root/(job+'.json')).write_text(json.dumps(r))
+        (self.root/(job+'.bin')).write_bytes(data if good else b'broken')
+        (self.root/(token+'.ticket')).write_text(json.dumps(dict(job_id=job)))
+        publish(self.folder,self.root,job)
+
+    async def login(self, pin):
+        return await self.client.post('/demo', data={'pin':pin},headers={'Origin':ORIGIN},allow_redirects=False)
+
+    async def test_install(self):
+        self.build(1)
+        self.build(2,'android')
+        self.assertNotIn('itms-services',await (await self.client.get('/demo')).text())
+        res = await self.login(self.pin)
+        self.assertEqual(res.status,303)
+        cookies = {k:v.value for k,v in res.cookies.items()}
+        html = await (await self.client.get('/demo',cookies=cookies)).text()
+        self.assertIn('.apk?',html)
+        link = parse_qs('url=' + html.split('&amp;url=')[1].split('"')[0])['url'][0]
+        self.assertTrue(link.startswith(ORIGIN+'/demo/'))
+        manifest = await self.client.get(link[len(ORIGIN):])
+        data = plistlib.loads(await manifest.read())
+        url = data['items'][0]['assets'][0]['url'][len(ORIGIN):]
+        self.assertEqual((await self.client.head(url)).status,200)
+        part = await self.client.get(url,headers={'Range':'bytes=1-3'})
+        self.assertEqual(part.status,206)
+        self.assertEqual(await part.read(),b'ixt')
+        self.assertEqual((await self.client.get(url+'x')).status,403)
+        self.assertEqual((await self.client.get(url.split('?')[0])).status,403)
+        configure(self.folder,True)
+        self.assertEqual((await self.client.get(url)).status,403)
+        self.assertNotIn('itms-services',await (await self.client.get('/demo',cookies=cookies)).text())
+        configure(self.folder,False)
+        self.assertEqual((await self.client.get('/demo')).status,404)
+
+    async def test_limits(self):
+        for i in range(8):
+            self.assertEqual((await self.login('no')).status,403)
+        self.assertEqual((await self.login(self.pin)).status,429)
+        self.assertFalse(valid(b'key','demo',sign(b'key','demo',-2)))
+        self.assertFalse(valid(b'key','demo',sign(b'key','other',10)))
+        for path in ['/','/mcp','/admin','/demo/access.json']:
+            self.assertIn((await self.client.get(path)).status,(403,404))
+
+    async def test_versions(self):
+        for i in range(1,8):
+            self.build(i)
+        self.build(8,'simulator')
+        with self.assertRaises(ValueError):
+            self.build(9,good=False)
+        self.assertEqual(len(list(self.folder.glob('*.bin'))),5)
+        rows = json.loads((self.folder/'versions.json').read_bytes())
+        self.assertEqual([x['version'] for x in rows],list('76543'))
+        self.assertNotIn('token',rows[0])
