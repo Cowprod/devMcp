@@ -1,0 +1,21 @@
+[Unit]
+Description=devMcp public mobile distribution
+After=network-online.target zerotier-one.service
+Wants=network-online.target
+[Service]
+User=devmcp-distribution
+Group=devmcp-distribution
+EnvironmentFile=/etc/devmcp/distribution.env
+WorkingDirectory=/opt/devmcp/distribution
+ExecStart=/usr/bin/python3 -B portal.py
+Restart=on-failure
+RestartSec=15
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+InaccessiblePaths=/etc/devmcp -/var/lib/devmcp-ios-artifacts -/var/lib/devmcp-local-artifacts
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Copy selected devMcp artifacts
+[Service]
+Type=oneshot
+User=www-data
+Group=devmcp-distribution
+WorkingDirectory=/opt/devmcp/distribution
+ExecStart=/usr/bin/python3 -B publish.py sync
+UMask=0027
+ProtectSystem=strict
+ReadWritePaths=/var/lib/devmcp-distribution
+PrivateNetwork=true
+PrivateTmp=true
+NoNewPrivileges=true

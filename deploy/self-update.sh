@@ -320,6 +320,10 @@ fi
 advance
 update_stage=verify-runtime
 verify_runtime
+if [ -f /opt/devmcp/distribution/install.sh ]; then
+    update_stage=mobile-distribution
+    /bin/sh /opt/devmcp/distribution/install.sh
+fi
 printf '%s\n' "$new" > "$deployed_revision_file"
 rollback_armed=0
 advance

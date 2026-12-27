@@ -1211,6 +1211,46 @@ final class ProjectTools
     {return $this->deploymentCall(fn()=>$this->deploymentService()->start($deployment_id,$action,$commit,$runtime));}
     private function deploymentCall(callable $call): array
     {try{return $call();}catch(\InvalidArgumentException $e){throw new \Mcp\Exception\ToolCallException(json_encode(['code'=>'INVALID_DEPLOYMENT_REQUEST','message'=>$e->getMessage()],JSON_THROW_ON_ERROR));}}
+    /** @return array<string,array<string,mixed>> */
+    private function distributionActions(\Cowprod\DevMcp\Project\ProjectDefinition $definition): array
+    {
+        if ($definition->id !== 'devmcp' || !isset($definition->getActions()['devmcp.update'])
+            || !file_exists('/run/devmcp-distribution-control.sock')) {
+            return [];
+        }
+        $actions = [];
+        foreach (['status' => 'État et versions', 'enable' => 'Activer et générer un PIN',
+                  'rotate' => 'Remplacer le PIN et révoquer les sessions', 'disable' => 'Suspendre la distribution'] as $verb => $label) {
+            $id = 'distribution.nearby-places.' . $verb;
+            $actions[$id] = ['id' => $id, 'description' => $label . ' — Nearby Places',
+                'target' => 'local', 'sync_allowed' => true, 'timeout_seconds' => 15,
+                'parameters' => [], 'artifacts' => []];
+        }
+        return $actions;
+    }
+
+    /** @return array<string,mixed> */
+    private function runDistribution(string $action, array $arguments): array
+    {
+        if ($arguments !== []) {
+            throw new \InvalidArgumentException('Aucun argument attendu');
+        }
+        $this->remoteTools?->assertLocalMachineAction('devmcp.update');
+        $this->audit->append(['event' => 'distribution_requested', 'project' => 'devmcp', 'action' => $action]);
+        $stream = stream_socket_client('unix:///run/devmcp-distribution-control.sock', $errno, $error, 3);
+        if (!$stream) {
+            throw new \RuntimeException('Service de distribution indisponible');
+        }
+        try {
+            stream_set_timeout($stream, 15);
+            fwrite($stream, substr($action, strlen('distribution.nearby-places.')) . "\n");
+            $response = json_decode((string) fgets($stream, 16384), true, 8, JSON_THROW_ON_ERROR);
+            return ['ok' => !isset($response['error']), 'project' => 'devmcp', 'action' => $action, 'result' => $response];
+        } finally {
+            fclose($stream);
+        }
+    }
+
     /** Worker-only entrypoint; deliberately not exposed as an MCP tool. */
     public function prepareDeploymentJobs(): bool{return $this->remoteTools?->deploymentService()->prepareNext()??false;}
 
@@ -1235,7 +1275,7 @@ final class ProjectTools
             }
         }
         $definition = $this->localActionProject($project);
-        $actions = [];
+        $actions = array_values($this->distributionActions($definition));
 
         foreach ($definition->getActions() as $action) {
             $actions[] = $action->toPublicArray();
@@ -1266,7 +1306,8 @@ final class ProjectTools
             }
         }
         if($remote!==null)return $remote->action($project,$action);
-        return $this->localActionDefinition($this->localActionProject($project), $action)->toPublicArray();
+        $definition = $this->localActionProject($project);
+        return $this->distributionActions($definition)[$action] ?? $this->localActionDefinition($definition, $action)->toPublicArray();
     }
 
     /**
@@ -1286,6 +1327,9 @@ final class ProjectTools
             $this->rejectSynchronousAction($project, $action);
         }
         $projectDefinition = $this->localActionProject($project);
+        if (isset($this->distributionActions($projectDefinition)[$action])) {
+            return $this->runDistribution($action, $arguments);
+        }
         $actionDefinition = $this->localActionDefinition($projectDefinition, $action);
         $this->validateAndroidDiagnostics($projectDefinition,$action,$arguments);
 
