@@ -1,0 +1,17 @@
+[Unit]
+Description=Manage Nearby Places test access
+[Service]
+User=www-data
+Group=devmcp-distribution
+WorkingDirectory=/opt/devmcp/distribution
+ExecStart=/usr/bin/python3 -B control.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=15
+UMask=0027
+ProtectSystem=strict
+ReadWritePaths=/var/lib/devmcp-distribution
+PrivateNetwork=true
+PrivateTmp=true
+NoNewPrivileges=true

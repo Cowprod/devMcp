@@ -82,3 +82,17 @@ class TestPortal(unittest.IsolatedAsyncioTestCase):
         rows = json.loads((self.folder/'versions.json').read_bytes())
         self.assertEqual([x['version'] for x in rows],list('76543'))
         self.assertNotIn('token',rows[0])
+
+class TestControl(unittest.TestCase):
+    def test_pilot(self):
+        from control import control
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertFalse(control('status',root)['enabled'])
+            self.assertIn('error',control('rotate',root))
+            self.assertRegex(control('enable',root)['pin'],r'^[0-9]{6}$')
+            self.assertIn('error',control('enable',root))
+            self.assertNotIn('pin',control('status',root))
+            self.assertIn('pin',control('rotate',root))
+            self.assertFalse(control('disable',root)['enabled'])
+            self.assertIn('error',control('trackme-mobile',root))

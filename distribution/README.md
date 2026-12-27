@@ -9,6 +9,8 @@ La désactivation révoque les liens et conserve les copies privées. Une réact
 
 ## Installation privée
 
+Sur TouchDeck, la mise à jour installe automatiquement les unités, la dépendance système python3-aiohttp et la configuration pour le réseau ZeroTier prévu. Le premier déploiement peut demander deux cycles. Les consignes suivantes décrivent les paramètres et le mode manuel. Seule une activation explicite ouvre le pilote.
+
 - Vérifier sur TouchDeck le propriétaire des fichiers .bin et .ticket et adapter User du service de copie si nécessaire.
   Le lecteur doit pouvoir lire les deux répertoires sources. Ne jamais rendre les fichiers sources publics.
 - Prévoir Python 3.10+ avec aiohttp maintenu par la distribution. Tester depuis ce dossier avec python3 -m unittest -v.
@@ -20,7 +22,7 @@ La désactivation révoque les liens et conserve les copies privées. Une réact
 - Sous l’identité du processus de copie, lancer python3 publish.py enable PROJECT dans un terminal privé.
   Le PIN apparaît une fois. Les commandes rotate, disable, list et sync acceptent aussi le slug.
   Ne pas transmettre le PIN via les paramètres de job ou les journaux. Le journal du portail indique les requêtes de téléchargement, pas les installations.
-- Dans aaPanel, créer ipa.cowprod.net uniquement après validation DNS et émission TLS. Forcer HTTPS.
+- Dans aaPanel, créer ipa.archive.cowprod.net uniquement après validation DNS et émission TLS. Forcer HTTPS.
   Relayer / vers http://ZT_BIND:8787 sans cache et sans journaliser les paramètres des URL.
   Ne jamais cibler le port de gestion. Conserver Origin, Range et les cookies. Restreindre aussi les POST dans nginx.
 - Tester hors ZT avec Safari sur un appareil enregistré, puis contrôler la révocation. Vérifier le profil Apple et le mode développeur selon la signature.
@@ -30,4 +32,4 @@ La désactivation révoque les liens et conserve les copies privées. Une réact
 
 Le quota de huit échecs en cinq minutes s’applique par projet dans un processus unique et repart à zéro au redémarrage.
 Un PIN partagé ne permet pas de révoquer un seul testeur. Le service ne crée aucune inscription Apple.
-Les commandes de gestion sont locales. L’intégration aux actions MCP et les notes de version restent à développer.
+Le projet devmcp expose distribution.nearby-places.{status,enable,rotate,disable} via une socket UNIX privée. Les notes de version restent à développer.

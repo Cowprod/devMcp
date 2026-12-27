@@ -1,0 +1,10 @@
+[Unit]
+Description=Private devMcp distribution controls
+[Socket]
+ListenStream=/run/devmcp-distribution-control.sock
+SocketUser=devmcp
+SocketMode=0600
+Accept=yes
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

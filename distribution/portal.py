@@ -13,7 +13,7 @@ from urllib.parse import quote
 from aiohttp import web
 from publish import ROOT, SLUG, digest
 
-ORIGIN = 'https://ipa.cowprod.net'
+ORIGIN = 'https://ipa.archive.cowprod.net'
 MONTH = 30 * 86400
 
 
