@@ -30,8 +30,8 @@ def valid(key, scope, value):
         value[11:], hmac.new(key, (scope + ':' + end).encode(), hashlib.sha256).hexdigest())
 
 
-def page(body):
-    return web.Response(content_type='text/html', text="""<!doctype html>
+def page(body, status=200):
+    return web.Response(status=status, content_type='text/html', text="""<!doctype html>
 <html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cowprod · Versions de test</title><style>
 body{background:#12132d;color:white;font:17px/1.5 system-ui;margin:10vh auto;padding:1rem;max-width:28rem}
@@ -43,7 +43,7 @@ a,button{background:#a6f2dc;color:#132434;font-weight:650}small{color:#c3caeb}
 
 
 async def headers(request, response):
-    response.headers.update({'Cache-Control':'private, no-store', 'Referrer-Policy':'no-referrer',
+    response.headers.update({'Cache-Control':'private, no-store', 'Referrer-Policy':'same-origin',
         'X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow',
         'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"})
 
@@ -66,16 +66,21 @@ def create(root=ROOT, peer=None):
         session = 'session:' + slug
         cookie = '__Host-distribution-' + slug
         if req.method == 'POST':
-            if req.headers.get('Origin') != ORIGIN:
-                raise web.HTTPForbidden()
+            origin = req.headers.get('Origin')
+            form = await req.post()
+            if origin != ORIGIN:
+                proof = form.get('proof', '')
+                if (origin not in (None, 'null') or not isinstance(proof, str)
+                        or not valid(key, 'form:' + slug, proof)):
+                    return page('<h1>Formulaire expiré</h1><a href="/'+slug+'">Réessayer</a>', 403)
             now = time.monotonic()
             recent = [t for t in attempts.get(slug, []) if now-t < 300]
             if len(recent) >= 8:
                 raise web.HTTPTooManyRequests()
             attempts[slug] = recent + [now]
-            pin = (await req.post()).get('pin','')
+            pin = form.get('pin','')
             if not isinstance(pin,str) or not re.fullmatch('[0-9]{6}', pin):
-                raise web.HTTPForbidden()
+                return page('<h1>Six chiffres requis</h1><a href="/'+slug+'">Réessayer</a>', 403)
             async with gate:
                 verifier = await asyncio.to_thread(digest, pin, cfg['salt'])
             if not hmac.compare_digest(cfg['verifier'], verifier):
@@ -90,7 +95,9 @@ def create(root=ROOT, peer=None):
             if not valid(key, slug+'/'+resource, req.query.get('t','')):
                 raise web.HTTPForbidden()
         elif not valid(key, session, req.cookies.get(cookie,'')):
-            return page('<h1>Accès au projet</h1><form method="post"><label>Code à six chiffres'
+            proof = sign(key, 'form:' + slug, 1800)
+            return page('<h1>Accès au projet</h1><form method="post">'
+                        f'<input type="hidden" name="proof" value="{proof}"><label>Code à six chiffres'
                         '<input type="password" inputmode="numeric" name="pin" maxlength="6" '
                         'pattern="[0-9]{6}" required></label><button>Afficher les versions</button></form>')
         index = folder / 'versions.json'
