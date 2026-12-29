@@ -13,9 +13,11 @@ final class ProjectTransfer
         if (!isset($package['files']) || isset($package['distribution_sha256'])) return $package;
         $body=json_encode($package,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         if (strlen($body)<=3145728) return $package;
-        if (!is_dir($root) && !mkdir($root,0750) && !is_dir($root)) throw new RuntimeException('Source transfer storage unavailable');
+        if (!is_dir($root) && ($root===self::ROOT || !mkdir($root,0750)) && !is_dir($root)) throw new RuntimeException('Source transfer storage unavailable');
         if (realpath($root)!==$root) throw new RuntimeException('Unsafe source transfer directory');
-        chmod($root,02750);
+        // chmod by an owner outside www-data clears setgid and breaks FPM reads.
+        if ($root===self::ROOT && (fileperms($root)&02777)!==02750)
+            throw new RuntimeException('Invalid source transfer permissions');
         foreach (glob($root.'/*.snapshot')?:[] as $old)
             if (preg_match('/^[a-f0-9]{64}\.snapshot$/D',basename($old)) && filemtime($old)<time()-86400) unlink($old);
         $hash=hash('sha256',$body);
