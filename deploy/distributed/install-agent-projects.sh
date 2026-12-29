@@ -33,6 +33,11 @@ if [[ ! -e "$bundle" ]]; then
   install -o root -g root -m0644 "$checkout/src/Project/DeploymentConfiguration.php" "$stage/DeploymentConfiguration.php"
   install -o root -g root -m0644 "$checkout/src/Project/RemoteProjectPackage.php" "$stage/RemoteProjectPackage.php"
   install -o root -g root -m0644 "$checkout/src/Project/RemoteProjectRuntime.php" "$stage/RemoteProjectRuntime.php"
+  install -o root -g root -m0644 "$checkout/src/Project/ProjectTransfer.php" "$stage/ProjectTransfer.php"
+  install -o root -g root -m0644 "$checkout/src/Project/NativeRuntime.php" "$stage/NativeRuntime.php"
+  install -o root -g root -m0644 "$checkout/src/Project/NativeWorker.php" "$stage/NativeWorker.php"
+  install -o root -g root -m0644 "$checkout/src/Project/NativeActions.php" "$stage/NativeActions.php"
+  install -o root -g root -m0644 "$checkout/src/Project/usb-inventory.c" "$stage/usb-inventory.c"
   install -o root -g root -m0644 "$checkout/bin/devmcp-agent-project-broker.php" "$stage/devmcp-agent-project-broker.php"
   printf '%s\n' "$revision" > "$stage/revision"
   chmod 0644 "$stage/revision"
@@ -44,6 +49,11 @@ else
   cmp "$checkout/src/Project/DeploymentConfiguration.php" "$bundle/DeploymentConfiguration.php"
   cmp "$checkout/src/Project/RemoteProjectPackage.php" "$bundle/RemoteProjectPackage.php"
   cmp "$checkout/src/Project/RemoteProjectRuntime.php" "$bundle/RemoteProjectRuntime.php"
+  cmp "$checkout/src/Project/ProjectTransfer.php" "$bundle/ProjectTransfer.php"
+  cmp "$checkout/src/Project/NativeRuntime.php" "$bundle/NativeRuntime.php"
+  cmp "$checkout/src/Project/NativeWorker.php" "$bundle/NativeWorker.php"
+  cmp "$checkout/src/Project/NativeActions.php" "$bundle/NativeActions.php"
+  cmp "$checkout/src/Project/usb-inventory.c" "$bundle/usb-inventory.c"
   cmp "$checkout/bin/devmcp-agent-project-broker.php" "$bundle/devmcp-agent-project-broker.php"
 fi
 if [[ ! -e /etc/devmcp/agent-projects.php ]]; then

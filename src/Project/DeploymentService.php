@@ -64,6 +64,48 @@ final class DeploymentService
         }catch(\Throwable $e){$this->db->rollBack();throw $e;}
         return $this->describe($id);
     }
+    public function attachLocal(string $project,string $machine,string $path,string $manifest,string $confirmation): array
+    {
+        RemoteProjectPackage::projectId($project);
+        if ($confirmation!=='ATTACH_LOCAL' || basename(RemoteProjectPackage::path($manifest))!=='Cargo.toml')
+            throw new InvalidArgumentException('Confirm ATTACH_LOCAL and supply the relative manifest path');
+        $this->requireInstanceAgent($machine);
+        $this->requireHosting($machine);
+        $queue=new RemoteProjectQueue($this->db,null,$this->cowprod,$this->catalogueConfig);
+        self::workspace($path,$queue->workspacePath($project,$machine));
+        if (basename($path)!==$project) throw new InvalidArgumentException('Project and folder must have the same identifier');
+        $registry=CowprodProjectRegistry::configured($this->db,$this->catalogueConfig,$this->actor);
+        $this->db->beginTransaction();
+        try {
+            $this->lockMachine($machine);
+            $q=$this->db->prepare('SELECT id FROM dm_deployment WHERE machine_id=? AND (project_id=? OR workspace_path=?)');
+            $q->execute([$machine,$project,$path]);
+            $id=$q->fetchColumn();
+            if ($id!==false) {
+                $row=(new DeploymentRegistry($this->db))->get($id);
+                if (!$row['enabled'] || $row['repository']!=='local/'.$project || $row['workspace_path']!==$path)
+                    throw new InvalidArgumentException('Existing deployment cannot be replaced');
+            } else {
+                $q=$this->db->prepare('SELECT id FROM dm_project WHERE id=?');
+                $q->execute([$project]);
+                if ($q->fetchColumn()===false) {
+                    if ($registry) $registry->create($project,$project,null);
+                    else $this->db->prepare('INSERT INTO dm_project(id,description) VALUES (?,?)')->execute([$project,$project]);
+                }
+                $id=bin2hex(random_bytes(16));
+                if ($this->cowprod) $this->cowprod->create($id,$project,$machine,$path,true);
+                else $this->db->prepare('INSERT INTO dm_deployment(id,project_id,machine_id,workspace_path,enabled) VALUES (?,?,?,?,1)')
+                    ->execute([$id,$project,$machine,$path]);
+                $this->db->prepare('INSERT INTO dm_remote_project(deployment_id,project_id,machine_id,repository,workspace_path,config_json) VALUES (?,?,?,?,?,?)')
+                    ->execute([$id,$project,$machine,'local/'.$project,$path,'{}']);
+            }
+            $this->audit('deployment.attach',$id);
+            $job=(new RemoteProjectQueue($this->db,$id,$this->cowprod,$this->catalogueConfig))->enqueue($project,'attach_local',['manifest_path'=>$manifest]);
+            $this->db->commit();
+            return $job+['deployment_id'=>$id];
+        } catch (\Throwable $e) {$this->db->rollBack();throw $e;}
+    }
+
     public function configure(string $id,int $revision,array $configuration,?string $workspace=null): array
     {
         $requested=$configuration;$config=DeploymentConfiguration::validate($configuration);$this->db->beginTransaction();
@@ -104,6 +146,7 @@ final class DeploymentService
         $this->db->beginTransaction();
         try{
             $row=(new DeploymentRegistry($this->db))->get($id);$this->requireInstanceAgent($row['machine_id']);$this->lockMachine($row['machine_id']);$row=(new DeploymentRegistry($this->db))->get($id);
+            if(str_starts_with($row['repository'],'local/'))throw new InvalidArgumentException('Local attachment cannot be deployed or overwritten');
             if(!(bool)$row['enabled'])throw new InvalidArgumentException('Deployment is disabled');
             if(!(bool)$row['ready']&&$action!=='create')throw new InvalidArgumentException('Create this deployment workspace first');
             (new RemoteProjectQueue($this->db))->assertMachineReady($row['machine_id']);
@@ -129,6 +172,7 @@ final class DeploymentService
             $request=json_decode($row['request_json'],true,32,JSON_THROW_ON_ERROR);
             $request['package']=(new RemoteProjectSource($this->sourceRoot))->snapshot($row['project_id'],$request['source']['repository'],$request['source']['revision'],
                 external: RemoteProjectPackage::externalWorkspace($request['workspace_path']));
+            $request['package']=ProjectTransfer::pack($request['package']);
             unset($request['source']);
             $this->modifierPreparation("request_json=?,state='queued',expires_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE)",[json_encode($request,JSON_THROW_ON_ERROR)],
                 "id=? AND state='preparing' AND expires_at>UTC_TIMESTAMP(6)",[$row['id']]);

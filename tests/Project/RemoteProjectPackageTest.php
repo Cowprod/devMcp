@@ -28,6 +28,8 @@ final class RemoteProjectPackageTest extends TestCase
         $package['files'][0]['base64'] = base64_encode($body);
         $package['files'][0]['object'] = sha1("blob ".strlen($body)."\0".$body);
         self::assertSame($package, RemoteProjectPackage::validate($package, true));
+        self::assertSame($package, RemoteProjectPackage::validate($package));
+        $package['files'][0]['object']=str_repeat("0",40);
         $this->expectException(InvalidArgumentException::class);
         RemoteProjectPackage::validate($package);
     }

@@ -99,4 +99,22 @@ final class RemoteProjectSourceTest extends TestCase
         try{$source->snapshot('app','Cowprod/app',$this->feature,true);self::fail('Failed fetch accepted');}
         catch(RemoteProjectSourceException $e){self::assertSame('SOURCE_OPERATION_FAILED',$e->errorCode);self::assertStringNotContainsString('PRIVATE_TOKEN',$e->getMessage());}
     }
+
+    public function testLargeSnapshotUsesVerifiedFragments(): void
+    {
+        file_put_contents($this->root.'/work/large.bin',str_repeat('x',6*1024*1024));
+        $this->git(['add','.']);
+        $this->git(['commit','-qm','large']);
+        $this->git(['push',$this->root.'/remote.git','main']);
+        $package=$this->source()->snapshot('app','Cowprod/app');
+        $root=$this->root.'/parts';
+        $transfer=\Cowprod\DevMcp\Project\ProjectTransfer::class;
+        $header=$transfer::pack($package,$root);
+        self::assertArrayNotHasKey('files',$header);
+        $read=fn($offset)=>$transfer::read($header,$offset,$root);
+        self::assertSame($package,$transfer::unpack($header,$read));
+        $header['sha256']=str_repeat('0',64);
+        $this->expectException(\RuntimeException::class);
+        $transfer::unpack($header,$read);
+    }
 }

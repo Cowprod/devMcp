@@ -39,6 +39,7 @@ final class ServerFactory
                 'arguments' => [
                     'type' => 'object',
                     'description' => 'Arguments nommés strictement validés par la définition de l’action.',
+                    'properties'=>['args'=>['type'=>'array','items'=>['type'=>'string']],'workspace'=>['type'=>'boolean']],
                     'additionalProperties' => [
                         'type' => ['string', 'integer'],
                     ],
@@ -337,6 +338,11 @@ final class ServerFactory
             ->addTool([$tools,'deploymentTargets'],'deployment_targets',description:'Machines actives avec agent de projets et hébergement déclaré ; renvoie machine_id, nom, OS et architecture pour deployment_register.')
             ->addTool([$tools,'deploymentList'],'deployment_list',description:'Liste les instances gérées par projet, machine et deployment_id. Ne duplique jamais le projet GitHub.')
             ->addTool([$tools,'deploymentDescribe'],'deployment_describe',description:'État, configuration publique, versions et jobs d’une instance précise ; aucune valeur de variable sensible.')
+            ->addTool([$tools,'projectAttachLocal'],'project_attach_local',
+                description:'Rattacher un dossier Cargo existant sur un agent, sans clone ni écriture dans les sources. Attendre job_status succeeded. Le nom du dossier doit correspondre au projet.',
+                inputSchema:['type'=>'object','required'=>['project','machine','workspace_path','confirmation'],'additionalProperties'=>false,
+                    'properties'=>['project'=>['type'=>'string'],'machine'=>['type'=>'string'],'workspace_path'=>['type'=>'string'],
+                        'manifest_path'=>['type'=>'string','default'=>'Cargo.toml'],'confirmation'=>['type'=>'string','enum'=>['ATTACH_LOCAL']]]])
             ->addTool([$tools,'deploymentRegister'],'deployment_register',description:'Déclare une instance sur une machine active avec agent projets ; confirmation ADD_DEPLOYMENT. Ne touche aucun dossier existant. Puis deployment_action_start create avec un commit exact, et deploy avec le runtime.',inputSchema:$instanceRegisterSchema)
             ->addTool([$tools,'deploymentConfigure'],'deployment_configure',description:'Modifie la configuration propre à une instance avec sa révision actuelle : port 12000..19999, variables. Les valeurs ne sont jamais relues. Nécessite ensuite deploy pour application ; chemin immuable après le premier job.',inputSchema:$instanceConfigureSchema)
             ->addTool([$tools,'deploymentActionStart'],'deployment_action_start',description:'Action ciblée par deployment_id : create, sync, deploy, status, logs, stop, restart. create/sync/deploy exigent un commit exact ; deploy exige runtime static/php/node. Aucun choix implicite de machine. Retourne job_id à suivre avec job_status.',inputSchema:$instanceActionSchema)
@@ -351,7 +357,7 @@ final class ServerFactory
             ->addTool(
                 [$tools, 'actionStart'],
                 'action_start',
-                description: 'Met une action publique déclarée dans la file des jobs. Consulter action_list et action_describe avant utilisation. Pour iOS : action ios.build, arguments target et commit obligatoires ; choisir team_id via ios.capabilities, jamais depuis le nom du certificat. Retourne job_id à suivre avec job_status.',
+                description: 'Met une action publique déclarée dans la file des jobs. Consulter action_list et action_describe avant utilisation. Agents distants compatibles avec rust.capabilities, rust.build, rust.check, rust.test, rust.run, usb.inventory et audio.inventory (Mac). Pour iOS : action ios.build, arguments target et commit obligatoires ; choisir team_id via ios.capabilities, jamais depuis le nom du certificat. Retourne job_id à suivre avec job_status.',
                 inputSchema: $actionInputSchema,
             )
             ->addTool([$tools, 'jobStatus'], 'job_status', description: 'Retourne l’état persistant d’un job.')
@@ -359,7 +365,7 @@ final class ServerFactory
             ->addTool([$tools, 'jobCancel'], 'job_cancel', description: 'Demande l’annulation d’un job.')
             ->addTool([$tools, 'webCapture'], 'web_capture', description: 'Capture les trois tailles du site local sur son port de preview réservé et retourne le rapport UX et les PNG base64 bornés.')
             ->addTool([$tools, 'artifactList'], 'artifact_list', description: 'Liste les artefacts déclarés d’un job.')
-            ->addTool([$tools, 'artifactGet'], 'artifact_get', description: 'Lit un artefact déclaré par morceaux base64 bornés.')
+            ->addTool([$tools, 'artifactGet'], 'artifact_get', description: 'Lit un artefact déclaré. Sur agent, retourne un job_id à suivre via job_status, 24576 octets maximum par bloc base64.')
             ->addTool([$tools, 'auditTail'], 'audit_tail', description: "Lit l'audit local ou l'historique SQL borné des jobs read-only distants (métadonnées uniquement).");
 
         if ($sessionStore !== null) {

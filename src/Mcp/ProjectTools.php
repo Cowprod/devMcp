@@ -1200,6 +1200,14 @@ final class ProjectTools
             return ['project_id'=>$project,'theme_id'=>$choice['theme_id'],'theme_sha'=>$sha,'git_revision'=>$revision,'committed'=>true,'pushed'=>true];
         }catch(\Throwable $e){throw new \Mcp\Exception\ToolCallException($e->getMessage());}
     }
+    public function projectAttachLocal(string $project,string $machine,string $workspace_path,string $confirmation,string $manifest_path='Cargo.toml'): array
+    {
+        if (!$this->remoteTools) throw new InvalidArgumentException('Distributed registry unavailable');
+        $destination=$this->remoteTools->machineForProvisioningPreview($machine);
+        return $this->deploymentCall(fn()=>$this->deploymentService()->attachLocal(
+            $project,$destination['id'],$workspace_path,$manifest_path,$confirmation));
+    }
+
     public function deploymentTargets(): array{return $this->deploymentCall(fn()=>$this->deploymentService()->targets());}
     public function deploymentList(?string $project=null): array{return $this->deploymentCall(fn()=>['deployments'=>$this->deploymentService()->list($project)]);}
     public function deploymentDescribe(string $deployment_id): array{return $this->deploymentCall(fn()=>$this->deploymentService()->describe($deployment_id));}
@@ -1259,7 +1267,7 @@ final class ProjectTools
         $remote=$this->selectedRemote($project,$deployment_id);
         if ($remote !== null) {
             $result = $remote->actions($project);
-            if ($this->testMailEnabled && !empty($remote->projectQueue()->project($project)['ready'])) {
+            if ($this->testMailEnabled && !empty($remote->projectQueue()->project($project)['ready']) && $remote->projectQueue()->project($project)['repository']!=='local/'.$project) {
                 $result['actions'][] = \Cowprod\DevMcp\Notification\TestMail::describe('remote');
             }
             return $result;
@@ -1446,6 +1454,11 @@ final class ProjectTools
                 throw new InvalidArgumentException('Remote output does not support offsets or custom chunk sizes');
             }
             $job = $this->remoteTools->status($job_id);
+            if (isset($job['result']['data']['exit_code'])) {
+                $data=$job['result']['data'];
+                return $job+['output_mode'=>'native_tail','stdout'=>['data'=>$data['stdout'],'eof'=>true],
+                    'stderr'=>['data'=>$data['stderr'],'eof'=>true],'exit_code'=>$data['exit_code'],'timed_out'=>$data['timed_out']];
+            }
             // Remote builds upload bounded progress snapshots, not a byte-addressable
             // stdout stream. Do not invent offsets for a tail-only log.
             $tail=is_string($job['progress']['log_tail']??null)?$job['progress']['log_tail']:'';
@@ -1479,6 +1492,10 @@ final class ProjectTools
      */
     public function artifactList(string $job_id): array
     {
+        if ($this->remoteTools?->isRemoteJob($job_id)) {
+            $job=$this->remoteTools->status($job_id);
+            return ['job_id'=>$job_id,'artifacts'=>$job['result']['data']['artifacts']??[]];
+        }
         return $this->jobs->artifactList($job_id);
     }
 
@@ -1530,6 +1547,8 @@ final class ProjectTools
         int $offset = 0,
         ?int $length = null,
     ): array {
+        if ($this->remoteTools?->isRemoteJob($job_id))
+            return $this->remoteTools->nativeArtifact($this->remoteTools->status($job_id),$artifact,$offset,$length??24576);
         return $this->jobs->artifactGet($job_id, $artifact, $offset, $length);
     }
 

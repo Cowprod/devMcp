@@ -21,13 +21,21 @@ try {
         throw new RuntimeException('Project agent policy is not trusted');
     }
     $policy = require $policyPath;
-    $raw = stream_get_contents(STDIN, 8388609);
-    if (!is_string($raw) || strlen($raw) > 8388608) {
-        throw new RuntimeException('Project request too large');
+    $raw = stream_get_contents(STDIN);
+    if (!is_string($raw)) {
+        throw new RuntimeException('Cannot read project request');
     }
     $job = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
-    $result = \Cowprod\DevMcp\Project\RemoteProjectRuntime::run($job, $policy);
-    echo json_encode(['ok' => true, 'data' => $result], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), "\n";
+    $data = \Cowprod\DevMcp\Project\RemoteProjectRuntime::run($job, $policy);
+    $result=['ok'=>true,'data'=>$data];
+    if (($job['operation']??'')==='native') {
+        $result['action']=$job['action'];
+        if (($data['exit_code']??0)!==0) {
+            $result['ok']=false;
+            $result['error']=($data['timed_out']??false)?'Native command timed out':'Native command exited with code '.$data['exit_code'];
+        }
+    }
+    echo json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), "\n";
 } catch (Throwable $error) {
     echo json_encode(['ok' => false, 'error' => $error->getMessage()], JSON_THROW_ON_ERROR), "\n";
     exit(1);

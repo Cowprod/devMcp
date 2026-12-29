@@ -373,4 +373,42 @@ final class RemoteProjectCreationMySqlTest extends TestCase
         self::assertSame(2,(int)$this->db->query("SELECT COUNT(*) FROM dm_remote_project_job WHERE project_id=".$this->db->quote($this->project))->fetchColumn());
     }
 
+
+    public function testNativeAttachmentAndRunThroughMcp(): void
+    {
+        $this->db->prepare("UPDATE dm_machine SET os_family='macos',agent_version=? WHERE id=?")
+            ->execute(['projects-v1:'.str_repeat('a',40).':inst1',$this->machine]);
+        (new \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities($this->db))
+            ->save($this->machine,'macos',['hosting'=>true,'cordova_android'=>false,'cordova_ios'=>true]);
+        $registry=ProjectRegistry::fromConfig(['projects'=>[]]);
+        $audit=new AuditLogger($this->root.'/audit');
+        $jobs=new JobManager($registry,new FileJobStore($this->root.'/jobs'),new ArtifactService(),$audit);
+        $remote=new RemoteTools($this->db,$this->root.'/sources');
+        $tools=new ProjectTools($registry,new ActionRunner($audit),$jobs,$audit,new HostTools(),$remote);
+        $call=function($method,$args=[])use($tools){
+            $r=\Cowprod\DevMcp\Tests\Support\McpWireClient::call($tools,$method,['project'=>$this->project]+$args);
+            self::assertArrayHasKey('structuredContent',$r['result']??[],json_encode($r));
+            return $r['result']['structuredContent'];
+        };
+        $path='/Users/Shared/devmcp-projects-'.$this->machine.'/'.$this->project;
+        $created=$call('project_attach_local',['machine'=>'agent-'.$this->machine,'workspace_path'=>$path,
+            'confirmation'=>'ATTACH_LOCAL','manifest_path'=>'app/Cargo.toml']);
+        self::assertArrayHasKey('job_id',$created,json_encode($created));
+        $q=new RemoteProjectQueue($this->db);
+        $job=$q->claim($this->machine);
+        self::assertSame('attach_local',$job['operation']);
+        $q->finish($this->machine,$job['id'],['ok'=>true,'data'=>['attached'=>true,'deployment_id'=>$job['deployment_id'],
+            'workspace_path'=>$path,'project_id'=>$this->project,'manifest_path'=>'app/Cargo.toml']]);
+        $names=array_column($call('action_list')['actions'],'id');
+        self::assertNotContains('workspace.sync',$names);
+        foreach (\Cowprod\DevMcp\Project\NativeActions::ACTIONS as $id=>$description) self::assertContains($id,$names);
+        $run=$call('action_start',['action'=>'rust.run','arguments'=>['args'=>['--test',';echo literal']]]);
+        self::assertArrayHasKey('job_id',$run,json_encode($run));
+        $job=$q->claim($this->machine);
+        self::assertSame('rust.run',$q->status($job['id'])['action']);
+        self::assertSame('app/Cargo.toml',$job['arguments']['manifest_path']);
+        self::assertSame(';echo literal',$job['arguments']['args'][1]);
+        $this->expectException(\RuntimeException::class);
+        $q->enqueue($this->project,'sync');
+    }
 }

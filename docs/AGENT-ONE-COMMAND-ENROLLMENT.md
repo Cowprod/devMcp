@@ -55,8 +55,8 @@ la reprise distante lorsqu’un projet est affecté à une autre machine.
 Le runtime est explicite : `static` attend `public/index.html`, `php` attend
 `public/index.php`, `node` attend `server.js`. Node doit lire `HOST` et `PORT` ;
 `DATA_DIR` désigne son répertoire persistant. Ce moteur prend en charge Node
-sans dépendances npm. Les sources sont limitées à 4 Mio et 1 000 fichiers
-réguliers ; liens Git et sous-modules sont refusés. Les identifiants GitHub
+sans dépendances npm. Les grands instantanés sont transférés par fragments
+avec vérification SHA-256. Les liens Git et sous-modules restent refusés. Les identifiants GitHub
 restent sur le central, qui transmet les blobs Git à l’agent.
 
 PHP reçoit automatiquement `session.save_path` dans un sous-répertoire privé

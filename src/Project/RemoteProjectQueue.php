@@ -95,7 +95,7 @@ final class RemoteProjectQueue
 
     public function assertOperationAllowed(array $record,string $operation): void
     {
-        $capability=match($operation){'deploy'=>'hosting','ios_build'=>'cordova_ios','android_build'=>'cordova_android',default=>null};
+        $capability=match($operation){'deploy','native','attach_local'=>'hosting','ios_build'=>'cordova_ios','android_build'=>'cordova_android',default=>null};
         if($capability!==null)(new \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities($this->db))->require($record['machine_id'],$capability);
     }
 
@@ -127,7 +127,17 @@ final class RemoteProjectQueue
         $id = bin2hex(random_bytes(16));
         $request = ['id' => $id, 'machine_id' => $record['machine_id'],
             'project_id' => $project, 'operation' => $operation] + $details;
-        if ($operation === 'theme_install') {
+        $attached = $record['repository']==='local/'.$project;
+        if ($attached && !in_array($operation,['native','attach_local','agent_update'],true))
+            throw new RuntimeException('Local projects cannot be overwritten by managed deployment operations');
+        if (in_array($operation,['native','attach_local'],true)) {
+            $this->assertMachineReady($record['machine_id']);
+            if (!(new DeploymentRegistry($this->db))->get($record['deployment_id'])['enabled'])
+                throw new RuntimeException('Deployment disabled');
+            $request['attached']=$attached;
+            $request['repository']=$record['repository'];
+        }
+        if (in_array($operation,['theme_install','native','attach_local'],true)) {
             $request['workspace_path'] = $record['workspace_path'];
             $request['deployment_id'] = $record['deployment_id'];
         }
@@ -140,6 +150,7 @@ final class RemoteProjectQueue
                 $request['configuration']=['port'=>null,'variables'=>[]];$request['allow_legacy_workspace']=(bool)$record['ready'];
             }
         }
+        if (isset($request['package'])) $request['package']=ProjectTransfer::pack($request['package']);
         $lease=$operation==='agent_update'?'24 HOUR':'10 MINUTE';
         $this->db->prepare('INSERT INTO dm_remote_project_job (id,project_id,machine_id,deployment_id,operation,request_json,expires_at) VALUES (?,?,?,?,?,?,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL '.$lease.'))')
             ->execute([$id, $project, $record['machine_id'], $record['deployment_id'], $operation, json_encode($request, JSON_THROW_ON_ERROR)]);
@@ -217,6 +228,11 @@ final class RemoteProjectQueue
         if ($r === false) {
             return null;
         }
+        if ($r['operation']==='native') {
+            $request=$this->db->prepare('SELECT request_json FROM dm_remote_project_job WHERE id=?');
+            $request->execute([$id]);
+            $r['native_action']=json_decode($request->fetchColumn(),true,32,JSON_THROW_ON_ERROR)['action'];
+        }
         $stored=$r['result_json']===null?null:json_decode($r['result_json'],true,32,JSON_THROW_ON_ERROR);
         $progress=is_array($stored['progress']??null)?$stored['progress']:null;
         $cancel=is_array($stored['cancel_requested']??null)?$stored['cancel_requested']:null;
@@ -224,7 +240,7 @@ final class RemoteProjectQueue
         $claimedAt=$r['claimed_at'];
         $seen=$r['state']==='claimed'&&is_string($claimedAt)?strtotime($claimedAt.' UTC'):false;
         $age=$seen===false?null:max(0,time()-$seen);
-        return ['job_id' => $r['id'], 'project' => $r['project_id'],'deployment_id'=>$r['deployment_id'], 'action' => $r['operation'],
+        return ['job_id' => $r['id'], 'project' => $r['project_id'],'deployment_id'=>$r['deployment_id'], 'action' => $r['operation']==='native'?($r['native_action']??'native'):$r['operation'],
             'target' => 'remote', 'status' => $publicState, 'created_at' => $r['created_at'],
             'started_at' => $progress['started_at']??$claimedAt, 'finished_at' => $r['finished_at'],
             'last_heartbeat_at' => $progress!==null?$claimedAt:null,
@@ -412,6 +428,16 @@ final class RemoteProjectQueue
             $history = CowprodRegistryHistory::configured($this->db,$this->catalogueConfig,'agent:'.$machine);
             $request=json_decode($r['request_json'],true,32,JSON_THROW_ON_ERROR);
             if(($result['ok']??null)===true&&($request['operation']??null)==='instance'&&(($result['data']['deployment_id']??null)!==$r['deployment_id']||($result['data']['configuration_revision']??null)!==$request['configuration_revision']))throw new RuntimeException('Instance result has the wrong deployment or configuration identity');
+            if ($r['operation']==='attach_local' && ($result['ok']??false)===true) {
+                $data=$result['data']??[];
+                if (($data['deployment_id']??null)!==$r['deployment_id'] || ($data['project_id']??null)!==$r['project_id']
+                    || ($data['workspace_path']??null)!==$request['workspace_path'] || ($data['attached']??null)!==true
+                    || ($data['manifest_path']??null)!==$request['manifest_path'] || empty($request['attached']))
+                    throw new RuntimeException('Invalid local attachment receipt');
+                $json=json_encode($data,JSON_THROW_ON_ERROR);
+                if ($history) $history->modifier('dm_remote_project','ready=1,metadata_json=?',[$json],'deployment_id=?',[$r['deployment_id']]);
+                else $this->db->prepare('UPDATE dm_remote_project SET ready=1,metadata_json=? WHERE deployment_id=?')->execute([$json,$r['deployment_id']]);
+            }
             if ($r['operation'] === 'theme_install' && ($result['ok'] ?? false) === true) {
                 $data = $result['data'] ?? [];
                 $sha = $request['package']['revision'];

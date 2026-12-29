@@ -15,7 +15,7 @@ try {
     if (!is_string($body) || strlen($body) > 70000) {
         throw new RuntimeException('size');
     }
-    $payload = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
+    $payload = json_decode($body, true, 32, JSON_THROW_ON_ERROR);
     $buildStart = is_array($payload) && ($payload['queue']??null)==='mobile-build-start';
     $iosHeartbeat = is_array($payload) && in_array($payload['queue'] ?? null,['ios-heartbeat','mobile-heartbeat'],true);
     $iosUpload = is_array($payload) && in_array($payload['queue'] ?? null,['ios-artifact','mobile-artifact'],true);
@@ -88,7 +88,7 @@ try {
     if ($iosHeartbeat || $iosUpload) {
         $db->beginTransaction();
         try{
-            $select=$db->prepare("SELECT claimed_at,result_json FROM dm_remote_project_job WHERE id=? AND machine_id=? AND state='claimed' AND operation IN ('ios_build','android_build') FOR UPDATE");
+            $select=$db->prepare("SELECT claimed_at,result_json FROM dm_remote_project_job WHERE id=? AND machine_id=? AND state='claimed' AND operation IN ('ios_build','android_build','native') FOR UPDATE");
             $select->execute([$payload['job_id'],$machineId]);
             $previous=$select->fetch(PDO::FETCH_ASSOC);
             if(!is_array($previous))throw new RuntimeException('Mobile build lease lost');

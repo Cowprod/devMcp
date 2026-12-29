@@ -6,6 +6,7 @@ namespace Cowprod\DevMcp\Mcp;
 
 use Cowprod\DevMcp\Distributed\Registry\DatabaseConnection;
 use InvalidArgumentException;
+use Cowprod\DevMcp\Project\NativeActions;
 use Cowprod\DevMcp\Project\ProvisioningStore;
 use Cowprod\DevMcp\Project\PreviewPortAllocator;
 use PDO;
@@ -73,6 +74,17 @@ final class RemoteTools
         $record = $q->project($project);
         if ($record === null) {
             throw new RuntimeException('Managed remote project not found');
+        }
+        if (isset(NativeActions::ACTIONS[$action])) {
+            $this->action($project,$action);
+            if (!$record['ready']) self::reject('WORKSPACE_NOT_READY','Wait for the workspace job.');
+            if ($record['repository']==='local/'.$project && in_array($action,['rust.build','rust.check','rust.run','rust.test'],true)) {
+                $metadata=json_decode($record['metadata_json'],true,32,JSON_THROW_ON_ERROR);
+                $arguments['manifest_path']??=$metadata['manifest_path']??'Cargo.toml';
+            }
+            try { NativeActions::validate($action,$arguments); }
+            catch (InvalidArgumentException $error) { throw new ToolCallException($error->getMessage()); }
+            return array_replace($q->enqueue($project,'native',compact('action','arguments')),['action'=>$action]);
         }
         $operation = match ($action) {
             'project.provision' => 'create', 'workspace.sync' => 'sync', 'project.deploy' => 'deploy',
@@ -158,6 +170,8 @@ final class RemoteTools
             $details['test_mail_source'] = 1;
         }
         if ($initialTheme !== null && $operation === 'create') $details['initial_theme'] = $initialTheme;
+        if ($record['repository']==='local/'.$project && in_array($operation,['read','list','find','stat'],true))
+            return $q->enqueue($project,'native',['action'=>$operation]+$details);
         return $q->enqueue($project, $operation, $details);
     }
 
@@ -344,6 +358,18 @@ final class RemoteTools
                 if($capabilities['cordova_ios'])$names[]='ios.build';
                 if($capabilities['cordova_android'])$names[]='android.build';
             }
+            if ($managed['repository']==='local/'.$project)
+                $names=array_values(array_intersect($names,['workspace.read','workspace.list','workspace.stat','workspace.find','agent.update']));
+            if ($capabilities['hosting'] && in_array($managed['os_family'],['linux','macos'],true)) {
+                foreach (NativeActions::ACTIONS as $name=>$description) {
+                    if ($name==='audio.inventory' && $managed['os_family']!=='macos') continue;
+                    $schema=NativeActions::schema($name);
+                    $parameters=[];
+                    foreach ($schema['properties'] as $key=>$spec) $parameters[]=['id'=>$key,'required'=>false]+$spec;
+                    $actions[]=['id'=>$name,'description'=>$description,'target'=>'remote','sync_allowed'=>false,
+                        'parameters'=>$parameters,'arguments_schema'=>$schema];
+                }
+            }
             foreach ($names as $id) {
                 $parameters = match ($id) {
                     'ios.build' => [['id'=>'target','type'=>'enum','values'=>['simulator','device'],'required'=>true],
@@ -460,6 +486,19 @@ final class RemoteTools
         if($this->projectQueue()->status($jobId)===null)
             throw new \RuntimeException('Only managed remote project jobs support cancellation');
         return $this->projectQueue()->cancel($jobId);
+    }
+
+    public function nativeArtifact(array $job,string $name,int $offset,int $length): array
+    {
+        if ($offset<0 || $length<1 || $length>24576) throw new InvalidArgumentException('Choose a range of 1..24576 bytes');
+        foreach ($job['result']['data']['artifacts']??[] as $item) {
+            if ($item['name']!==$name) continue;
+            $remote=$this->forDeployment($job['project'],$job['deployment_id']);
+            return $remote->projectQueue()->enqueue($job['project'],'native',['action'=>'artifact',
+                'arguments'=>['job'=>$job['job_id'],'name'=>$name,'sha256'=>$item['sha256'],'offset'=>$offset,'length'=>$length]])
+                +['next_tool'=>'job_status'];
+        }
+        throw new InvalidArgumentException('Unknown remote artifact');
     }
 
     public function status(string $jobId): array

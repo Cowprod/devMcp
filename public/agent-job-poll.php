@@ -17,7 +17,10 @@ try {
     $projectQueue = $payload === ['protocol_version' => 1, 'queue' => 'projects'];
     $controlQueue = $payload === ['protocol_version'=>1,'queue'=>'control'];
     $recoveryQueue = $payload === ['protocol_version'=>1,'queue'=>'control-check'];
-    if (!$projectQueue && !$controlQueue && !$recoveryQueue && $payload !== ['protocol_version' => 1]) {
+    $sourcePart=is_array($payload) && array_keys($payload)===['protocol_version','queue','job_id','offset']
+        && $payload['protocol_version']===1 && $payload['queue']==='source-part' && is_int($payload['offset'])
+        && preg_match('/^[a-f0-9]{32}$/D',$payload['job_id']);
+    if (!$sourcePart && !$projectQueue && !$controlQueue && !$recoveryQueue && $payload !== ['protocol_version' => 1]) {
         throw new RuntimeException('protocol');
     }
     $headers = [];
@@ -43,6 +46,15 @@ try {
     $state->execute([$machineId]);
     if ($state->fetchColumn() !== 'active') {
         echo $projectQueue ? '{"protocol_version":1,"project_jobs":[]}' : (($controlQueue||$recoveryQueue) ? '{"protocol_version":1,"controls":[],"updates":[]}' : '{"protocol_version":1,"jobs":[]}');
+        exit;
+    }
+    if ($sourcePart) {
+        $query=$db->prepare("SELECT j.request_json FROM dm_remote_project_job j JOIN dm_deployment d
+            ON d.id=j.deployment_id AND d.machine_id=j.machine_id AND d.project_id=j.project_id
+            WHERE j.id=? AND j.machine_id=? AND j.state='claimed' AND d.enabled=1 AND j.expires_at>UTC_TIMESTAMP(6)");
+        $query->execute([$payload['job_id'],$machineId]);
+        $job=json_decode((string)$query->fetchColumn(),true,32,JSON_THROW_ON_ERROR);
+        echo json_encode(['protocol_version'=>1]+\Cowprod\DevMcp\Project\ProjectTransfer::read($job['package'],$payload['offset']),JSON_THROW_ON_ERROR);
         exit;
     }
     if ($controlQueue||$recoveryQueue) {

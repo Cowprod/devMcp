@@ -10,7 +10,6 @@ use InvalidArgumentException;
 final class RemoteProjectPackage
 {
     public const ROOT = '/srv/devmcp-projects';
-    public const MAX_BYTES = 4194304;
 
     public const MAC_SSD_ROOT = '/Volumes/SSD1TO/devmcp-projects';
 
@@ -48,7 +47,7 @@ final class RemoteProjectPackage
         return $path;
     }
 
-    public static function validate(array $package, bool $external = false, bool $localBuild = false): array
+    public static function validate(array $package, bool $external = false): array
     {
         self::projectId($package['project_id'] ?? '');
         if (preg_match('~^Cowprod/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$~D', $package['repository'] ?? '') !== 1
@@ -60,14 +59,9 @@ final class RemoteProjectPackage
                 throw new InvalidArgumentException('Invalid Git transport for workspace');
             return $package;
         }
-        // Local Android snapshots stay on disk on the host. No SQL or agent transport.
-        $boundedTransport = !$external && !$localBuild;
-        if (!is_array($package['files'] ?? null) || !array_is_list($package['files'])
-            || count($package['files']) < 1 || ($boundedTransport && count($package['files']) > 1000)) {
+        if (!is_array($package['files'] ?? null) || !array_is_list($package['files']) || !$package['files'])
             throw new InvalidArgumentException('Invalid project snapshot');
-        }
         $seen = [];
-        $bytes = 0;
         foreach ($package['files'] as $file) {
             $path = self::path($file['path'] ?? '');
             $contents = base64_decode($file['base64'] ?? '', true);
@@ -77,13 +71,6 @@ final class RemoteProjectPackage
                 throw new InvalidArgumentException('Invalid project blob');
             }
             $seen[$path] = true;
-            $bytes += strlen($contents);
-            if ($boundedTransport && $bytes > self::MAX_BYTES) {
-                throw new InvalidArgumentException('Project source snapshot exceeds the workspace byte limit');
-            }
-        }
-        if ($boundedTransport && strlen(json_encode($package, JSON_THROW_ON_ERROR)) > 7 * 1024 * 1024) {
-            throw new InvalidArgumentException('Encoded project snapshot exceeds the workspace transport limit');
         }
         return $package;
     }

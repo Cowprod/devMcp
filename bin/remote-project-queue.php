@@ -34,12 +34,23 @@ function remoteProjectPoll(callable $post, array $config): void
             || preg_match('/^[a-f0-9]{32}$/D', $job['id'] ?? '') !== 1) {
             throw new RuntimeException('Project job identity mismatch');
         }
+        if (($job['package']['transport']??null)==='chunks') {
+            require_once '/opt/devmcp-agent/project-active/ProjectTransfer.php';
+            try {
+                $job['package']=\Cowprod\DevMcp\Project\ProjectTransfer::unpack($job['package'],static fn($offset)=>
+                    $post('/v1/agent/job-poll',json_encode(['protocol_version'=>1,'queue'=>'source-part','job_id'=>$job['id'],'offset'=>$offset],JSON_THROW_ON_ERROR)));
+            } catch (Throwable $e) {
+                $post('/v1/agent/job-result',json_encode(['protocol_version'=>1,'queue'=>'projects','job_id'=>$job['id'],
+                    'result'=>['ok'=>false,'error'=>'Source transfer failed: '.$e->getMessage()]],JSON_THROW_ON_ERROR));
+                continue;
+            }
+        }
         $socket = stream_socket_client('unix:///run/devmcp-projects/agent.sock', $errno, $error, 3);
         if (!is_resource($socket)) {
             throw new RuntimeException('Project broker socket unavailable');
         }
         try {
-            stream_set_timeout($socket, 100);
+            stream_set_timeout($socket, ($job['operation']??'')==='native'?550:100);
             $wire = json_encode($job, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
             for ($offset = 0; $offset < strlen($wire); $offset += $written) {
                 $written = fwrite($socket, substr($wire, $offset));

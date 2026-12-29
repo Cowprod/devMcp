@@ -13,11 +13,12 @@ final class LocalAndroidBuildTest extends TestCase
     }
     public function testLocalAndroidSourcesDoNotUseAgentTransportLimits():void
     {
-        $body=str_repeat('a',RemoteProjectPackage::MAX_BYTES+1);
+        $body=str_repeat('a',4194305);
         $package=['project_id'=>'app','repository'=>'Cowprod/app','revision'=>str_repeat('a',40),
             'files'=>[['path'=>'public/logo.png','mode'=>'100644','base64'=>base64_encode($body),
                 'object'=>sha1('blob '.strlen($body)."\0".$body)]]];
-        self::assertSame($package,RemoteProjectPackage::validate($package,localBuild:true));
+        self::assertSame($package,RemoteProjectPackage::validate($package));
+        $package['files'][0]['object']=str_repeat('0',40);
         $this->expectException(\InvalidArgumentException::class);
         RemoteProjectPackage::validate($package);
     }

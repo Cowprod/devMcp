@@ -28,6 +28,8 @@ class RemoteProjectRuntime
             throw new RuntimeException('Project agent is not enabled for this machine');
         }
         static::$instanceVariables=null;
+        if (in_array($job['operation']??'',['native','attach_local'],true))
+            return static::nativeJob($job,$policy);
         $instance=($job['operation']??'')==='instance';
         if($instance){
             if(!preg_match('/^[a-f0-9]{32}$/D',$job['deployment_id']??'')||!is_int($job['configuration_revision']??null)||$job['configuration_revision']<1)throw new RuntimeException('Invalid instance identity/configuration revision');
@@ -124,6 +126,60 @@ class RemoteProjectRuntime
             flock($lock, LOCK_UN);
             fclose($lock);
         }
+    }
+
+    private static function nativeJob(array $job,array $policy): array
+    {
+        $id=RemoteProjectPackage::projectId($job['project_id']??'');
+        $workspace=$job['workspace_path']??'';
+        $policy['requested_workspace']=$workspace;
+        $root=static::workspaceRoot($policy);
+        if (!preg_match('/^[a-f0-9]{32}$/D',$job['deployment_id']??'') ||
+            $workspace!==$root.'/'.RemoteProjectPackage::projectId(basename($workspace)) ||
+            realpath($workspace)!==$workspace || !is_dir($workspace))
+            throw new RuntimeException('Missing or untrusted native workspace');
+        static::directory($workspace);
+        $source=$workspace;
+        if (($job['attached']??false)===true) {
+            if ($workspace!==$root.'/'.$id || file_exists($workspace.'/.project.json') || is_link($workspace.'/.project.json'))
+                throw new RuntimeException('Existing folder must match the project and be unmanaged');
+            if ($job['operation']==='attach_local') {
+                $manifest=RemoteProjectPackage::path($job['manifest_path']??'Cargo.toml');
+                if (basename($manifest)!=='Cargo.toml' || realpath($workspace.'/'.$manifest)!==$workspace.'/'.$manifest ||
+                    !is_file($workspace.'/'.$manifest)) throw new RuntimeException('Cargo manifest missing or linked');
+                return ['project_id'=>$id,'deployment_id'=>$job['deployment_id'],'workspace_path'=>$workspace,
+                    'attached'=>true,'manifest_path'=>$manifest,'workspace_created'=>false];
+            }
+            if (in_array($job['action'],['list','read','stat','find'],true))
+                return static::inspect($workspace,['attached'=>true,'project_id'=>$id],$job['action'],$job['arguments']);
+        } else {
+            $meta=static::json($workspace.'/.project.json');
+            if ($job['operation']!=='native' || ($meta['project_id']??null)!==$id ||
+                ($meta['deployment_id']??$job['deployment_id'])!==$job['deployment_id'] ||
+                ($meta['repository']??null)!==($job['repository']??null) ||
+                !preg_match('/^[a-f0-9]{40}$/D',$meta['revision']??'')) throw new RuntimeException('Native deployment identity mismatch');
+            $source.='/releases/'.$meta['revision'];
+        }
+        if (PHP_OS_FAMILY==='Darwin' && posix_geteuid()!==0) {
+            require_once __DIR__.'/NativeRuntime.php';
+            $base=is_dir('/Volumes/SSD1TO/devmcp') && stat('/Volumes/SSD1TO')['dev']!==stat('/Volumes')['dev']
+                ? '/Volumes/SSD1TO/devmcp' : posix_getpwuid(posix_geteuid())['dir'].'/Library/Application Support/devMcp';
+            return NativeRuntime::run($job,$source,$base.'/native',$policy['heartbeat']??null);
+        }
+        if (PHP_OS_FAMILY!=='Linux' || posix_geteuid()!==0) throw new RuntimeException('Native worker unavailable');
+        // The privileged broker never runs Cargo or project code under its own identity.
+        $state='devmcp-rust-'.$job['deployment_id'];
+        $cmd=['/usr/bin/systemd-run','--quiet','--wait','--pipe','--collect','--unit=devmcp-native-'.$job['id'],
+            '-p','DynamicUser=yes','-p','StateDirectory='.$state,'-p','StateDirectoryMode=0700',
+            '-p','NoNewPrivileges=yes','-p','ProtectHome=yes','-p','PrivateTmp=yes','-p','RuntimeMaxSec=540',
+            '/usr/bin/php',__DIR__.'/NativeWorker.php'];
+        $p=proc_open($cmd,[['pipe','r'],['pipe','w'],['pipe','w']],$pipes);
+        if (!is_resource($p)) throw new RuntimeException('Cannot start isolated native worker');
+        fwrite($pipes[0],json_encode(['job'=>$job,'source'=>$source],JSON_THROW_ON_ERROR));fclose($pipes[0]);
+        $out=stream_get_contents($pipes[1]);fclose($pipes[1]);
+        $err=stream_get_contents($pipes[2]);fclose($pipes[2]);
+        if (proc_close($p)!==0) throw new RuntimeException('Native worker failed: '.substr($err,0,2048));
+        return json_decode($out,true,32,JSON_THROW_ON_ERROR);
     }
 
     protected static function uploadChunk(string $workspace, array $args): array
@@ -367,7 +423,7 @@ class RemoteProjectRuntime
         if ($operation === 'logs') {
             return ['content' => static::command(['/usr/bin/journalctl', '--no-pager', '-o', 'cat', '-n', '40', '-u', $service])];
         }
-        $base = $workspace . '/releases/' . $meta['revision'];
+        $base = !empty($meta['attached']) ? $workspace : $workspace . '/releases/' . $meta['revision'];
         $relative = $args['path'] ?? '.';
         $path = $relative === '.' ? $base : $base . '/' . RemoteProjectPackage::path($relative);
         $resolved = realpath($path);

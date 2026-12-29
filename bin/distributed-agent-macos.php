@@ -10,6 +10,9 @@ require dirname(__DIR__).'/src/Project/MacAgentJobControl.php';
 
 try {
     if(PHP_OS_FAMILY!=='Darwin'||posix_geteuid()===0||$argc!==2)throw new RuntimeException('macOS user agent configuration required');
+    $home=posix_getpwuid(posix_geteuid())['dir'];
+    putenv('PATH='.$home.'/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:'.getenv('PATH'));
+    if (is_dir('/Volumes/SSD1TO/devmcp/rustup')) putenv('RUSTUP_HOME=/Volumes/SSD1TO/devmcp/rustup');
     $config=require $argv[1];
     $lock=fopen($config['state_dir'].'/poll.lock','c+b');
     if(!is_resource($lock)||!flock($lock,LOCK_EX|LOCK_NB))exit(0);
@@ -98,6 +101,11 @@ try {
                 $reply=$post('/v1/agent/job-result',['protocol_version'=>1,'queue'=>'mobile-build-start','job_id'=>$job['id'],'result'=>['starting'=>true]]);
                 if(($reply['ok']??false)!==true)throw new RuntimeException('Central build cleanup was not acknowledged');
             };
+            if (($job['package']['transport']??null)==='chunks') {
+                require_once dirname(__DIR__).'/src/Project/ProjectTransfer.php';
+                $job['package']=\Cowprod\DevMcp\Project\ProjectTransfer::unpack($job['package'],static fn($offset)=>
+                    $post('/v1/agent/job-poll',['protocol_version'=>1,'queue'=>'source-part','job_id'=>$job['id'],'offset'=>$offset]));
+            }
             $data=MacProjectRuntime::run($job,['enabled'=>true,'machine_id'=>$config['machine_id'],'bind_ipv4'=>$config['bind_ipv4'],'heartbeat'=>$heartbeat,'build_start'=>$buildStart]);
             if(in_array($job['operation'],['ios_build','android_build'],true)){
                 $data=\Cowprod\DevMcp\Project\MacIosArtifactUpload::publish($data,$job,$post,$config['central_url']);
@@ -105,6 +113,13 @@ try {
                 \Cowprod\DevMcp\Project\MobileReleaseIndex::record($job['workspace_path'] ?? \Cowprod\DevMcp\Project\RemoteProjectPackage::workspacePath($job['project_id'],'macos',$config['machine_id']),$data);
             }
             $result=['ok'=>true,'data'=>$data];
+            if (($job['operation']??'')==='native') {
+                $result['action']=$job['action'];
+                if (($data['exit_code']??0)!==0) {
+                    $result['ok']=false;
+                    $result['error']=($data['timed_out']??false)?'Native command timed out':'Native command exited with code '.$data['exit_code'];
+                }
+            }
         }
         catch(Throwable $error){$result=['ok'=>false,'error'=>$error->getMessage()];}
         finally{\Cowprod\DevMcp\Project\MacAgentJobControl::clear($config['state_dir'],$job['id']);}
