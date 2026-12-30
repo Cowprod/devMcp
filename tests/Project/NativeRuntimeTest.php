@@ -8,6 +8,28 @@ use PHPUnit\Framework\TestCase;
 
 final class NativeRuntimeTest extends TestCase
 {
+    public function testLostAcknowledgementUsesOneAttemptAndRetainsFailureReceipt(): void
+    {
+        $path=sys_get_temp_dir().'/delivery-'.bin2hex(random_bytes(10));
+        $job=['id'=>bin2hex(random_bytes(16))];
+        $attempts=[];
+        $post=static function($url,$body)use(&$attempts){
+            $attempts[]=$body['attempt'];
+            return null;
+        };
+        try {
+            \Cowprod\DevMcp\Project\ProjectDelivery::accept($job,$post,$path);
+            self::fail('Unacknowledged offer executed');
+        } catch (\RuntimeException $error) {
+            self::assertCount(2,$attempts);
+            self::assertSame($attempts[0],$attempts[1]);
+            $receipt=json_decode(file_get_contents($path),true);
+            self::assertSame($attempts[0],$receipt['result']['delivery_failed']);
+        } finally {
+            if (is_file($path)) unlink($path);
+        }
+    }
+
     public function testOptionsAreValidatedBeforeEnqueue(): void
     {
         foreach ([['manifest_path'=>'../Cargo.toml'],['manifest_path'=>'/tmp/Cargo.toml'],['package'=>'--help'],
@@ -39,7 +61,7 @@ final class NativeRuntimeTest extends TestCase
             mkdir($root.'/src/app/src',0700,true);
             file_put_contents($root.'/src/Cargo.toml',"[workspace]\nmembers=[\"app\"]\nresolver=\"2\"\n");
             file_put_contents($root.'/src/app/Cargo.toml',"[package]\nname=\"demo\"\nversion=\"1.0.0\"\nedition=\"2021\"\n");
-            file_put_contents($root.'/src/app/src/main.rs','fn main(){println!("{}",std::env::args().nth(1).unwrap());eprintln!("err");std::process::exit(7);} #[test] fn math(){assert_eq!(1+1,2);}');
+            file_put_contents($root.'/src/app/src/main.rs','fn main(){if std::env::args().nth(1).as_deref()==Some("wait"){std::thread::sleep(std::time::Duration::from_secs(8));}println!("{}",std::env::args().nth(1).unwrap());eprintln!("err");std::process::exit(7);} #[test] fn math(){assert_eq!(1+1,2);}');
             self::assertSame(0,$run('rust.check',['workspace'=>true])['exit_code']);
             self::assertSame(0,$run('rust.test',['package'=>'demo'])['exit_code']);
             $id=bin2hex(random_bytes(16));
@@ -52,6 +74,9 @@ final class NativeRuntimeTest extends TestCase
             self::assertSame(7,$runResult['exit_code']);
             self::assertSame(";echo test\n",$runResult['stdout']);
             self::assertSame("err\n",$runResult['stderr']);
+            $slow=$run('rust.run',['args'=>['wait'],'timeout'=>1]);
+            self::assertTrue($slow['timed_out']);
+            self::assertSame(124,$slow['exit_code']);
             self::assertFileDoesNotExist($root.'/src/Cargo.lock');
         } finally {
             $it=new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);

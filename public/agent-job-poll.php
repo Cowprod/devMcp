@@ -14,7 +14,11 @@ try {
     }
     $body = file_get_contents('php://input', false, null, 0, 1025);
     $payload = json_decode((string) $body, true, 8, JSON_THROW_ON_ERROR);
-    $projectQueue = $payload === ['protocol_version' => 1, 'queue' => 'projects'];
+    $offer = $payload === ['protocol_version'=>1,'queue'=>'projects-offer'];
+    $accept = is_array($payload) && array_keys($payload)===['protocol_version','queue','job_id','attempt']
+        && $payload['protocol_version']===1 && $payload['queue']==='project-accept'
+        && preg_match('/^[a-f0-9]{32}$/D',$payload['job_id']) && preg_match('/^[a-f0-9]{32}$/D',$payload['attempt']);
+    $projectQueue = $offer || $accept || $payload === ['protocol_version' => 1, 'queue' => 'projects'];
     $controlQueue = $payload === ['protocol_version'=>1,'queue'=>'control'];
     $recoveryQueue = $payload === ['protocol_version'=>1,'queue'=>'control-check'];
     $sourcePart=is_array($payload) && array_keys($payload)===['protocol_version','queue','job_id','offset']
@@ -62,7 +66,12 @@ try {
         echo json_encode(['protocol_version'=>1]+$control,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);exit;
     }
     if ($projectQueue) {
-        $job = (new \Cowprod\DevMcp\Project\RemoteProjectQueue($db, catalogueConfig: $config))->claim($machineId);
+        $queue = new \Cowprod\DevMcp\Project\RemoteProjectQueue($db, catalogueConfig: $config);
+        if ($accept) {
+            echo json_encode(['protocol_version'=>1,'accepted'=>$queue->accept($machineId,$payload['job_id'],$payload['attempt'])],JSON_THROW_ON_ERROR);
+            exit;
+        }
+        $job = $queue->claim($machineId,$offer);
         echo json_encode(['protocol_version' => 1, 'project_jobs' => $job === null ? [] : [$job]], JSON_THROW_ON_ERROR);
         exit;
     }

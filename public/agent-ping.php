@@ -105,7 +105,7 @@ try {
     }
     $machineState = $db->prepare('SELECT status FROM dm_machine WHERE id=?');
     $machineState->execute([$machineId]);
-    $response = ['instance_protocol'=>1,'protocol_version' => 1, 'ok' => true, 'deployments' => $deployments, 'machine_status' => $machineState->fetchColumn()];
+    $response = ['project_delivery'=>1,'instance_protocol'=>1,'protocol_version' => 1, 'ok' => true, 'deployments' => $deployments, 'machine_status' => $machineState->fetchColumn()];
     // Capability is advertised only after the migration is readable.
     $response['zerotier_address_supported'] = false;
     try {

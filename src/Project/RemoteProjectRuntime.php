@@ -176,6 +176,17 @@ class RemoteProjectRuntime
         $p=proc_open($cmd,[['pipe','r'],['pipe','w'],['pipe','w']],$pipes);
         if (!is_resource($p)) throw new RuntimeException('Cannot start isolated native worker');
         fwrite($pipes[0],json_encode(['job'=>$job,'source'=>$source],JSON_THROW_ON_ERROR));fclose($pipes[0]);
+        if (isset($policy['cancel_requested'])) {
+            while (true) {
+                $read=[$pipes[1]];$write=$except=null;
+                if (stream_select($read,$write,$except,1)!==0) break;
+                if ($policy['cancel_requested']()) {
+                    // Only the validated, currently executing job identifies the transient unit.
+                    static::command(['/usr/bin/systemctl','stop','devmcp-native-'.$job['id'].'.service']);
+                    break;
+                }
+            }
+        }
         $out=stream_get_contents($pipes[1]);fclose($pipes[1]);
         $err=stream_get_contents($pipes[2]);fclose($pipes[2]);
         if (proc_close($p)!==0) throw new RuntimeException('Native worker failed: '.substr($err,0,2048));

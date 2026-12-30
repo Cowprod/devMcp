@@ -99,10 +99,11 @@ fwrite(STDOUT, "devMcp: central ping accepted (protocol=1)\n");
 $headers = ['Content-Type: application/json', 'Authorization: Bearer ' . $credential,
     'X-DevMcp-Machine: ' . $config['machine_id']];
 $post = static function (string $endpoint, string $body) use ($server, $headers, $config): ?array {
+    $nativeBeat=$endpoint==='/v1/agent/job-result' && str_starts_with($body,'{"protocol_version":1,"queue":"native-heartbeat",');
     $request = curl_init($server . $endpoint);
     curl_setopt_array($request, [
         CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body, CURLOPT_HTTPHEADER => $headers,
-        CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15, CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $nativeBeat ? 2 : 15, CURLOPT_CONNECTTIMEOUT => 5,
         CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_CAINFO => $config['ca_file'], CURLOPT_FOLLOWLOCATION => false,
     ]);
@@ -199,7 +200,7 @@ if (is_file(__DIR__ . '/remote-project-queue.php')) {
     }
     require_once __DIR__ . '/remote-project-queue.php';
     try {
-        remoteProjectPoll($post, $config);
+        remoteProjectPoll($post, $config, ($data['project_delivery']??null)===1);
     } catch (Throwable $error) {
         fwrite(STDERR, "devMcp: project queue unavailable\n");
     }

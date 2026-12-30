@@ -17,7 +17,7 @@ try {
     }
     $payload = json_decode($body, true, 32, JSON_THROW_ON_ERROR);
     $buildStart = is_array($payload) && ($payload['queue']??null)==='mobile-build-start';
-    $iosHeartbeat = is_array($payload) && in_array($payload['queue'] ?? null,['ios-heartbeat','mobile-heartbeat'],true);
+    $iosHeartbeat = is_array($payload) && in_array($payload['queue'] ?? null,['ios-heartbeat','mobile-heartbeat','native-heartbeat'],true);
     $iosUpload = is_array($payload) && in_array($payload['queue'] ?? null,['ios-artifact','mobile-artifact'],true);
     $projectQueue = is_array($payload) && ($payload['queue'] ?? null) === 'projects';
     $stopAck = is_array($payload) && ($payload['queue'] ?? null) === 'project-stop-ack';
@@ -88,11 +88,18 @@ try {
     if ($iosHeartbeat || $iosUpload) {
         $db->beginTransaction();
         try{
-            $select=$db->prepare("SELECT claimed_at,result_json FROM dm_remote_project_job WHERE id=? AND machine_id=? AND state='claimed' AND operation IN ('ios_build','android_build','native') FOR UPDATE");
+            $select=$db->prepare("SELECT operation,claimed_at,result_json FROM dm_remote_project_job WHERE id=? AND machine_id=? AND state='claimed' AND operation IN ('ios_build','android_build','native') FOR UPDATE");
             $select->execute([$payload['job_id'],$machineId]);
             $previous=$select->fetch(PDO::FETCH_ASSOC);
             if(!is_array($previous))throw new RuntimeException('Mobile build lease lost');
+            if ($payload['queue']==='native-heartbeat' && $previous['operation']!=='native')
+                throw new RuntimeException('Not a native job');
             $old=$previous['result_json']===null?[]:json_decode($previous['result_json'],true,16,JSON_THROW_ON_ERROR);
+            if ($previous['operation']==='native' && isset($old['cancel_requested'])) {
+                $db->commit();
+                echo '{"protocol_version":1,"ok":true,"cancel_requested":true}';
+                exit;
+            }
             $previousProgress=is_array($old['progress']??null)?$old['progress']:[];
             $started=$previousProgress['started_at']??$previous['claimed_at'];
             if ($iosUpload) {

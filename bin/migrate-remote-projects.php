@@ -28,6 +28,15 @@ $quotedDatabase='`'.str_replace('`','``',$database).'`';
 $root = new PDO('mysql:unix_socket=/run/mysqld/mysqld.sock;charset=utf8mb4', 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $root->exec('USE '.$quotedDatabase);
 \Cowprod\DevMcp\Project\MultiDeploymentMigration::apply($root);
+// The merged view exposes RPJ_CH_ID, not the generated historical key RPJ_CH_MERE.
+if ($root->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='T_REMOTEPROJECTJOB'")->fetchColumn()) {
+    $indexes=$root->query("SHOW INDEX FROM T_REMOTEPROJECTJOB")->fetchAll(PDO::FETCH_COLUMN,2);
+    foreach (['RPJ_I_LOOKUP'=>'RPJ_CH_ID,RPJ_N_MID,RPJ_DT_SUPPRESSION',
+              'RPJ_I_READY'=>'RPJ_CH_STATE,RPJ_N_MID,RPJ_DT_SUPPRESSION,RPJ_CH_MACHINE_ID,RPJ_DT_CREATION'] as $name=>$columns) {
+        if (!in_array($name,$indexes,true))
+            $root->exec("ALTER TABLE T_REMOTEPROJECTJOB ADD INDEX $name ($columns), ALGORITHM=INPLACE, LOCK=NONE");
+    }
+}
 $writerTables = ['dm_remote_project','dm_remote_project_job'];
 if (!$capabilitiesActive) $writerTables[] = 'dm_machine_capability';
 foreach (array_unique([$admin['writer_username'], $runtime['writer_username']]) as $user) {

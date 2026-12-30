@@ -21,11 +21,16 @@ try {
         throw new RuntimeException('Project agent policy is not trusted');
     }
     $policy = require $policyPath;
-    $raw = stream_get_contents(STDIN);
+    // The first line is the job. A native worker may later receive a cancel line.
+    $raw = fgets(STDIN);
     if (!is_string($raw)) {
         throw new RuntimeException('Cannot read project request');
     }
     $job = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+    if ($job['operation']==='native') {
+        stream_set_blocking(STDIN,false);
+        $policy['cancel_requested']=static fn()=>fgets(STDIN)==="cancel\n";
+    }
     $data = \Cowprod\DevMcp\Project\RemoteProjectRuntime::run($job, $policy);
     $result=['ok'=>true,'data'=>$data];
     if (($job['operation']??'')==='native') {

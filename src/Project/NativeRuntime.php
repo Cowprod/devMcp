@@ -36,6 +36,7 @@ final class NativeRuntime
     private static function execute(array $cmd,string $cwd,array $env,string $prefix,float $deadline,?callable $heartbeat=null): array
     {
         if (!function_exists('pcntl_exec') || !function_exists('posix_setsid')) throw new RuntimeException('PHP CLI pcntl and posix required');
+        if (microtime(true)>=$deadline) throw new RuntimeException('Timeout before native command start');
         $launcher='if(posix_setsid()<0)exit(126);pcntl_exec($argv[1],array_slice($argv,2));exit(127);';
         $process=proc_open([PHP_BINARY,'-r',$launcher,'--',...$cmd],
             [0=>['file','/dev/null','r'],1=>['file',$prefix.'.out','xb'],2=>['file',$prefix.'.err','xb']],$pipes,$cwd,$env);
@@ -45,7 +46,7 @@ final class NativeRuntime
             while (($status=proc_get_status($process))['running']) {
                 $now=microtime(true);
                 if ($now>=$deadline) { $timeout=true; break; }
-                if ($heartbeat && $now>=$next) {
+                if ($heartbeat && $now>=$next && $deadline-$now>2) {
                     $next=$now+10;
                     clearstatcache();
                     $heartbeat(['stage'=>'rust','pid'=>$status['pid'],'elapsed_seconds'=>(int)($now-$start),
@@ -74,12 +75,16 @@ final class NativeRuntime
         return json_decode(json_encode($bytes,JSON_INVALID_UTF8_SUBSTITUTE),true);
     }
 
-    private static function capabilities(array $env,string $cwd): array
+    private static function capabilities(array $env,string $cwd,?callable $heartbeat): array
     {
-        $results=[];
+        $results=[];$next=microtime(true)+10;
         foreach (['rustc'=>['rustc','-Vv'],'cargo'=>['cargo','-V'],'rustup'=>['rustup','-V'],
             'targets'=>['rustup','target','list','--installed'],'cc'=>['cc','--version'],
             'pkg_config'=>['pkg-config','--version'],'libusb'=>['pkg-config','--modversion','libusb-1.0']] as $key=>$args) {
+            if ($heartbeat && microtime(true)>=$next) {
+                $next=microtime(true)+10;
+                $heartbeat(['stage'=>'rust-capabilities']);
+            }
             $cmd=self::binary(array_shift($args),$env);
             $result=$cmd?self::execute([$cmd,...$args],$cwd,$env,$cwd.'/'.$key,microtime(true)+10):null;
             $results[$key]=$result && !$result['exit_code'] ? trim($result['stdout']) : null;
@@ -89,7 +94,7 @@ final class NativeRuntime
         return $results+['os'=>PHP_OS_FAMILY,'architecture'=>php_uname('m'),'environment'=>$env];
     }
 
-    private static function inventory(string $action,array $env,string $cwd): array
+    private static function inventory(string $action,array $env,string $cwd,?callable $heartbeat): array
     {
         $usb=$action==='usb.inventory';
         if (!$usb && PHP_OS_FAMILY!=='Darwin') throw new RuntimeException('Core Audio requires macOS');
@@ -100,22 +105,23 @@ final class NativeRuntime
                 if (is_file($prefix.'/include/libusb-1.0/libusb.h')) break;
             array_push($cmd,'-I'.$prefix.'/include/libusb-1.0','-L'.$prefix.'/lib','-lusb-1.0');
         } else array_push($cmd,'-fobjc-arc','-framework','CoreAudio','-framework','Foundation');
-        $r=self::execute($cmd,$cwd,$env,$cwd.'/cc',microtime(true)+60);
+        $r=self::execute($cmd,$cwd,$env,$cwd.'/cc',microtime(true)+60,$heartbeat);
         if ($r['exit_code']) throw new RuntimeException('Inventory helper compilation failed: '.$r['stderr']);
-        $r=self::execute([$cwd.'/reader'],$cwd,$env,$cwd.'/devices',microtime(true)+30);
+        $r=self::execute([$cwd.'/reader'],$cwd,$env,$cwd.'/devices',microtime(true)+30,$heartbeat);
         if ($r['exit_code']) throw new RuntimeException('Inventory failed: '.$r['exit_code'].' '.$r['stderr']);
         $data=json_decode(file_get_contents($cwd.'/devices.out'),true,32,JSON_THROW_ON_ERROR);
         return ['count'=>count($data['devices']),'devices'=>$data['devices']];
     }
 
-    private static function copySources(string $source,string $copy): void
+    private static function copySources(string $source,string $copy,callable $tick): void
     {
         self::directory($copy);
         foreach (new \FilesystemIterator($source) as $entry) {
+            $tick();
             $name=$entry->getFilename();
             if (in_array($name,['target','.git','node_modules'],true)) continue;
             if ($entry->isLink()) throw new RuntimeException('Linked source rejected: '.$name);
-            if ($entry->isDir()) self::copySources($entry->getPathname(),$copy.'/'.$name);
+            if ($entry->isDir()) self::copySources($entry->getPathname(),$copy.'/'.$name,$tick);
             elseif (!$entry->isFile() || !copy($entry->getPathname(),$copy.'/'.$name))
                 throw new RuntimeException('Cannot copy native source: '.$name);
             elseif ($entry->isExecutable()) chmod($copy.'/'.$name,0700);
@@ -164,16 +170,17 @@ final class NativeRuntime
         self::directory($base);
         if ($action==='artifact') return self::chunk($base,$job['arguments']);
         $args=NativeActions::validate($action,$job['arguments']??[]);
+        if ($heartbeat) $heartbeat(['stage'=>str_replace('.','-',$action)]);
         $dir=$base.'/'.$job['id'];
         if (file_exists($dir)) throw new RuntimeException('This native job has already started');
         self::directory($dir);
         foreach (['tmp','cargo','target'] as $name) self::directory($base.'/'.$name);
         $env=self::environment($base);
-        if ($action==='rust.capabilities') return self::capabilities($env,$dir);
+        if ($action==='rust.capabilities') return self::capabilities($env,$dir,$heartbeat);
         $art=$dir.'/artifacts';
         self::directory($art);
         if (str_ends_with($action,'.inventory')) {
-            $data=self::inventory($action,$env,$dir);
+            $data=self::inventory($action,$env,$dir,$heartbeat);
             rename($dir.'/devices.out',$art.'/inventory.json');
             $data['artifacts']=[self::artifact($art,$art.'/inventory.json')];
             if (strlen(json_encode($data))>60000) {
@@ -190,7 +197,16 @@ final class NativeRuntime
         $copy=$dir.'/source';
         $deadline=microtime(true)+($args['timeout']??300);
         try {
-            self::copySources($source,$copy);
+            $next=microtime(true)+10;
+            $tick=static function()use(&$next,$deadline,$heartbeat):void{
+                $now=microtime(true);
+                if ($now>=$deadline) throw new RuntimeException('Native source preparation timed out');
+                if ($heartbeat && $now>=$next && $deadline-$now>2) {
+                    $next=$now+10;
+                    $heartbeat(['stage'=>'copying-sources']);
+                }
+            };
+            self::copySources($source,$copy,$tick);
             $cmd=[$cargo,match($action){'rust.run','rust.build'=>'build',default=>substr($action,5)},
                 '--manifest-path',$manifest,'--target-dir',$env['CARGO_TARGET_DIR']];
             if (($args['profile']??'debug')==='release') $cmd[]='--release';

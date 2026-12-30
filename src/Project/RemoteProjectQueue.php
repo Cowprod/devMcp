@@ -195,7 +195,7 @@ final class RemoteProjectQueue
         $start = $stored['progress']['started_at'] ?? $job['claimed_at'];
         $now = $this->db->query('SELECT UTC_TIMESTAMP(6)')->fetchColumn();
         // A late receipt must not turn an offline period into working time.
-        $end = $job['expires_at'] >= $now ? $now : $job['claimed_at'];
+        $end = $job['expires_at'] >= $now ? $now : ($job['operation']==='native' ? $job['expires_at'] : $job['claimed_at']);
         if ($end <= $start) return;
 
         $sql = "SELECT id,created_at,expires_at FROM dm_remote_project_job
@@ -358,10 +358,72 @@ final class RemoteProjectQueue
         }catch(\Throwable $error){if($this->db->inTransaction())$this->db->rollBack();throw $error;}
     }
 
-    public function claim(string $machine): ?array
+    /** A lost poll response must not consume a job. Only the receiving worker may start it. */
+    public function accept(string $machine,string $id,string $attempt): bool
+    {
+        if (!preg_match('/^[a-f0-9]{32}$/D',$attempt)) throw new RuntimeException('Invalid delivery attempt');
+        $this->db->beginTransaction();
+        try {
+            $lock=$this->db->prepare("SELECT id FROM dm_machine WHERE id=? AND status='active' FOR UPDATE");
+            $lock->execute([$machine]);
+            if (!$lock->fetchColumn()) {
+                $this->db->rollBack();
+                return false;
+            }
+            $active=$this->activeJob($machine,true);
+            $q=$this->db->prepare("SELECT j.state,j.result_json FROM dm_remote_project_job j
+                JOIN dm_remote_project p ON p.deployment_id=j.deployment_id AND p.machine_id=j.machine_id AND p.project_id=j.project_id
+                JOIN dm_deployment d ON d.id=j.deployment_id AND d.enabled=1 AND d.machine_id=j.machine_id AND d.project_id=j.project_id
+                WHERE j.machine_id=? AND j.id=? AND j.operation<>'agent_update'
+                AND j.expires_at>UTC_TIMESTAMP(6) FOR UPDATE");
+            $q->execute([$machine,$id]);
+            $row=$q->fetch(PDO::FETCH_ASSOC);
+            $ok=false;
+            if ($row && $active===$id) {
+                $saved=json_decode($row['result_json']??'{}',true,32,JSON_THROW_ON_ERROR);
+                $ok=($saved['attempt']??null)===$attempt;
+                if ($ok && isset($saved['cancel_requested'])) {
+                    // Same worker retrying after a lost response. It has not started yet.
+                    $this->db->commit();
+                    $this->finish($machine,$id,['ok'=>false,'delivery_failed'=>$attempt]);
+                    return false;
+                }
+            } elseif ($row && $active===null && $row['state']==='queued') {
+                $history=CowprodRegistryHistory::configured($this->db,$this->catalogueConfig,'agent:'.$machine);
+                $history?->archiver('dm_remote_project_job',$id);
+                $progress=['stage'=>'received','started_at'=>$this->db->query('SELECT UTC_TIMESTAMP(6)')->fetchColumn()];
+                $this->db->prepare("UPDATE dm_remote_project_job SET state='claimed',claimed_at=UTC_TIMESTAMP(6),
+                    expires_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE),result_json=? WHERE id=? AND state='queued'")
+                    ->execute([json_encode(compact('attempt','progress'),JSON_THROW_ON_ERROR),$id]);
+                $ok=true;
+            }
+            $this->db->commit();
+            return $ok;
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    public function claim(string $machine,bool $offer=false): ?array
     {
         $this->db->beginTransaction();
         try {
+            // A native worker has a hard runtime shorter than its lease. Do not retry
+            // an unreported command (rust.run can have side effects).
+            $stale=$this->db->prepare("SELECT id,operation,claimed_at,expires_at,result_json FROM dm_remote_project_job
+                WHERE machine_id=? AND state='claimed' AND operation='native' AND expires_at<=UTC_TIMESTAMP(6) FOR UPDATE");
+            $stale->execute([$machine]);
+            foreach ($stale->fetchAll(PDO::FETCH_ASSOC) as $lost) {
+                $history=CowprodRegistryHistory::configured($this->db,$this->catalogueConfig,'agent:'.$machine);
+                $history?->archiver('dm_remote_project_job',$lost['id']);
+                $this->creditWorkerTime($machine,$lost,$history);
+                $last=json_decode($lost['result_json']??'{}',true,32,JSON_THROW_ON_ERROR);
+                $error=['ok'=>false,'error'=>'Native lease expired without completion. Execution outcome unknown. No automatic retry.']+$last;
+                unset($error['attempt']);
+                $this->db->prepare("UPDATE dm_remote_project_job SET state='expired',finished_at=UTC_TIMESTAMP(6),result_json=? WHERE id=? AND state='claimed'")
+                    ->execute([json_encode($error,JSON_THROW_ON_ERROR),$lost['id']]);
+            }
             // A duplicate project poll cannot age out the serial worker's queue.
             if ($this->activeJob($machine, true) !== null) {
                 $this->db->commit();
@@ -384,7 +446,7 @@ final class RemoteProjectQueue
             $q = $this->db->prepare("SELECT j.id,j.request_json FROM dm_remote_project_job j JOIN dm_remote_project p ON p.deployment_id=j.deployment_id AND p.project_id=j.project_id AND p.machine_id=j.machine_id JOIN dm_deployment d ON d.id=p.deployment_id AND d.project_id=j.project_id AND d.machine_id=j.machine_id JOIN dm_machine m ON m.id=j.machine_id WHERE j.machine_id=? AND m.status='active' AND d.enabled=1 AND j.state='queued' AND j.operation<>'agent_update' AND j.expires_at>UTC_TIMESTAMP(6) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE");
             $q->execute([$machine]);
             $r = $q->fetch(PDO::FETCH_ASSOC);
-            if ($r !== false) {
+            if (!$offer && $r !== false) {
                 $history?->archiver('dm_remote_project_job',$r['id']);
                 $this->db->prepare("UPDATE dm_remote_project_job SET state='claimed',claimed_at=UTC_TIMESTAMP(6),
                     expires_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 10 MINUTE) WHERE id=? AND state='queued'")->execute([$r['id']]);
@@ -410,9 +472,26 @@ final class RemoteProjectQueue
             if ($r === false) {
                 throw new RuntimeException('Remote project job is unknown');
             }
+            if ($r['state']==='expired' && $r['operation']==='native') {
+                $this->db->commit();
+                return;
+            }
+            // A worker that never received the start response must not fail another worker's claim.
+            if (isset($result['delivery_failed'])) {
+                $saved=json_decode($r['result_json']??'{}',true,32,JSON_THROW_ON_ERROR);
+                if ($r['state']!=='claimed' || ($saved['attempt']??null)!==$result['delivery_failed']) {
+                    $this->db->commit();
+                    return;
+                }
+                $result=['ok'=>false,'error'=>'Delivery acknowledgement lost before execution'];
+            }
             if ($r['state'] === 'succeeded' || $r['state'] === 'failed') {
                 $stored = json_decode($r['result_json'], true, 32, JSON_THROW_ON_ERROR);
-                if (in_array($r['operation'], ['theme_install','create'], true) && ($stored['receipt_hash'] ?? null) === hash('sha256', json_encode($result, JSON_THROW_ON_ERROR))) {
+                if (in_array($r['operation'], ['theme_install','create','native'], true) && ($stored['receipt_hash'] ?? null) === hash('sha256', json_encode($result, JSON_THROW_ON_ERROR))) {
+                    $this->db->commit();
+                    return;
+                }
+                if (($stored['cancelled']??false)===true) {
                     $this->db->commit();
                     return;
                 }
@@ -427,6 +506,15 @@ final class RemoteProjectQueue
             }
             $history = CowprodRegistryHistory::configured($this->db,$this->catalogueConfig,'agent:'.$machine);
             $request=json_decode($r['request_json'],true,32,JSON_THROW_ON_ERROR);
+            $current=json_decode($r['result_json']??'{}',true,32,JSON_THROW_ON_ERROR);
+            if ($r['operation']==='native' && isset($current['progress'])) {
+                $result['receipt_hash']=hash('sha256',json_encode($result,JSON_THROW_ON_ERROR));
+                $result['progress']=$current['progress'];
+            }
+            if ($r['operation']==='native' && isset($current['cancel_requested']) && empty($result['ok'])) {
+                $result['cancelled']=true;
+                $result['error']='Native job stopped after cancellation';
+            }
             if(($result['ok']??null)===true&&($request['operation']??null)==='instance'&&(($result['data']['deployment_id']??null)!==$r['deployment_id']||($result['data']['configuration_revision']??null)!==$request['configuration_revision']))throw new RuntimeException('Instance result has the wrong deployment or configuration identity');
             if ($r['operation']==='attach_local' && ($result['ok']??false)===true) {
                 $data=$result['data']??[];

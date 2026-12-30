@@ -25,14 +25,16 @@ try {
         $ch ??= curl_init();
         curl_reset($ch); // Retain the verified connection across sequential chunks.
         curl_setopt($ch, CURLOPT_URL, $config['central_url'].$endpoint);
+        $nativeBeat=($payload['queue']??'')==='native-heartbeat';
         $artifact = in_array($payload['queue'] ?? '', ['ios-artifact','mobile-artifact'], true);
         curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),
             CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.$credential,'X-DevMcp-Machine: '.$config['machine_id']],
-            CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>($artifact ? 20 : 30),CURLOPT_CAINFO=>$config['ca_file'],
+            CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>($nativeBeat ? 2 : ($artifact ? 20 : 30)),CURLOPT_CAINFO=>$config['ca_file'],
             CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_FOLLOWLOCATION=>false]);
         $attempts = $artifact ? 3 : 15;
         for($attempt=0;$attempt<$attempts;++$attempt){
             $body=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$errno=curl_errno($ch);
+            if ($nativeBeat) break;
             if ($artifact) {
                 // The store verifies replayed bytes, including the final chunk.
                 if (!in_array($errno, [CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT, CURLE_SEND_ERROR, CURLE_RECV_ERROR, CURLE_GOT_NOTHING], true)
@@ -77,6 +79,7 @@ try {
         $reply=$post('/v1/agent/ping',['protocol_version'=>1,'zerotier_ipv4'=>$config['bind_ipv4']]);
         if(($reply['zerotier_address_saved']??false)!==true)throw new RuntimeException('Central did not verify agent IPv4');
     }
+    $delivery=($hello['project_delivery']??null)===1;
     $pending=$config['state_dir'].'/pending-result.json';
     for($n=0;$n<3;++$n){
         if(is_file($pending)){
@@ -84,14 +87,30 @@ try {
             if(($post('/v1/agent/job-result',$body)['ok']??false)!==true)throw new RuntimeException('Project completion not acknowledged');
             unlink($pending);
         }
-        $reply=$post('/v1/agent/job-poll',['protocol_version'=>1,'queue'=>'projects']);
+        $reply=$post('/v1/agent/job-poll',['protocol_version'=>1,'queue'=>$delivery?'projects-offer':'projects']);
         if(!is_array($reply['project_jobs']??null)||count($reply['project_jobs'])>1)throw new RuntimeException('Invalid project queue');
         if($reply['project_jobs']===[])break;
         $job=$reply['project_jobs'][0];
         if(($job['machine_id']??null)!==$config['machine_id']||!preg_match('/^[a-f0-9]{32}$/D',$job['id']??''))throw new RuntimeException('Project job identity mismatch');
+        if ($delivery) {
+            require_once dirname(__DIR__).'/src/Project/ProjectDelivery.php';
+            if (!\Cowprod\DevMcp\Project\ProjectDelivery::accept($job,$post,$pending)) continue;
+        }
         try{
             \Cowprod\DevMcp\Project\MacAgentJobControl::track($config['state_dir'],$job['id']);
-            $heartbeat=static function(array $progress=[])use($post,$job,$revision,$advertisedVersion):void{
+            $heartbeat=static function(array $progress=[])use($post,$job,$revision,$advertisedVersion,$delivery):void{
+                if ($delivery && $job['operation']==='native') {
+                    try {
+                        $reply=$post('/v1/agent/job-result',['protocol_version'=>1,'queue'=>'native-heartbeat',
+                            'job_id'=>$job['id'],'result'=>['running'=>true]+$progress]);
+                    } catch (Throwable $e) {
+                        fwrite(STDERR,"Native heartbeat unavailable for ".$job['id']."\n");
+                        return;
+                    }
+                    if (!empty($reply['cancel_requested'])) throw new RuntimeException('Native job cancelled');
+                    if (($reply['ok']??false)!==true) throw new RuntimeException('Native job lease lost');
+                    return;
+                }
                 $post('/v1/agent/ping',['protocol_version'=>1,'agent_version'=>$advertisedVersion]);
                 $reply=$post('/v1/agent/job-result',['protocol_version'=>1,'queue'=>$job['operation']==='android_build'?'mobile-heartbeat':'ios-heartbeat',
                     'job_id'=>$job['id'],'result'=>['running'=>true]+$progress]);
@@ -125,7 +144,10 @@ try {
         finally{\Cowprod\DevMcp\Project\MacAgentJobControl::clear($config['state_dir'],$job['id']);}
         $body=['protocol_version'=>1,'queue'=>'projects','job_id'=>$job['id'],'result'=>$result];
         $json=json_encode($body,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
-        if(strlen($json)>69000)throw new RuntimeException('Project completion exceeds limit');
+        if(strlen($json)>69000){
+            $body['result']=['ok'=>false,'error'=>'Project completion exceeds transport capacity'];
+            $json=json_encode($body,JSON_THROW_ON_ERROR);
+        }
         $temporary=$pending.'.tmp';
         if(file_put_contents($temporary,$json,LOCK_EX)!==strlen($json)||!rename($temporary,$pending))throw new RuntimeException('Cannot persist completion');
         if(($post('/v1/agent/job-result',$body)['ok']??false)!==true)throw new RuntimeException('Project completion not acknowledged');

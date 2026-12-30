@@ -60,3 +60,20 @@ et sépare cargo, target, tmp et les artefacts par déploiement sous
 target. Les liens symboliques sont refusés. Les inventaires nécessitent cc et,
 pour USB, les en-têtes libusb. Le lecteur ne prend aucune interface et ne change
 aucune configuration. Core Audio utilise les propriétés de lecture du système.
+
+## Livraison et arrêt
+
+Les agents qui négocient project_delivery=1 reçoivent une proposition sans
+consommer le job. Seule la confirmation project-accept autorise l’exécution.
+Si sa réponse est perdue, le même processus répète sa confirmation avec le
+même identifiant de tentative. En cas d’échec persistant, le reçu local signale
+la livraison incertaine sans relancer la commande. Les anciens agents restent
+compatibles avec le protocole précédent.
+
+Le stade received indique que l’agent a répondu. Sur macOS, les tâches natives
+signalent ensuite leur démarrage et le processus Cargo transmet sa progression
+environ toutes les dix secondes. Les appels de progression ont un délai de deux
+secondes. job_cancel retire immédiatement une tâche en attente. En exécution,
+attendre la confirmation de l’arrêt. À la prochaine interrogation de la file,
+un bail natif expiré sans résultat devient expired et la commande ne redémarre
+pas automatiquement. Une expiration ne prouve pas que le programme s’est arrêté.
