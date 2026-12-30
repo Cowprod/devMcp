@@ -16,7 +16,7 @@ PHP CLI avec pcntl et une chaîne Rust système.
 Appeler `project_attach_local` avec cet objet. Seul manifest_path est facultatif
 (Cargo.toml). Le dossier doit exister directement dans la racine autorisée et porter
 le nom du projet. Attendre le succès de job_status. En cas d’erreur corriger le
-manifeste et répéter le rattachement au même emplacement. Aucun clone, sync, upload
+manifeste et répéter le rattachement au même emplacement. Aucun clone, sync
 ou déploiement sur le dossier rattaché. Pour un projet Git déjà géré, utiliser
 directement les actions sur la révision synchronisée.
 
@@ -77,3 +77,22 @@ secondes. job_cancel retire immédiatement une tâche en attente. En exécution,
 attendre la confirmation de l’arrêt. À la prochaine interrogation de la file,
 un bail natif expiré sans résultat devient expired et la commande ne redémarre
 pas automatiquement. Une expiration ne prouve pas que le programme s’est arrêté.
+
+## Écriture dans un dossier rattaché
+
+Utiliser \`workspace_upload_remote(project, path, offset, size, sha256, data, deployment_id?, overwrite=false)\`.
+Choisir le déploiement actif disposant de la capacité d’hébergement. Le chemin
+relatif doit viser un fichier ordinaire dans un répertoire existant et autorisé.
+Les liens, les métadonnées réservées et les chemins sortant du workspace sont refusés.
+
+Transmettre au plus 24 576 octets par bloc, encodés en base64. Donner la taille
+en octets et le SHA-256 hexadécimal minuscule du fichier complet. Commencer à
+l’offset 0. Attendre \`job_status(job_id)\` avant chaque bloc et utiliser
+\`result.data.next_offset\`. Vérifier \`committed=true\` et le SHA-256 du reçu final.
+En cas de refus avant envoi, lire l’erreur MCP. Après mise en file, consulter
+\`result.error\` du job.
+
+Un remplacement exige \`overwrite=true\` sur chaque bloc. Sans cette option,
+un fichier existant reste intact. Un dernier bloc identique déjà publié est
+acquitté sans réécriture. La publication est atomique après contrôle de la taille
+et du SHA-256. En cas de somme incorrecte, recommencer à zéro.

@@ -47,6 +47,34 @@ final class RemoteProjectPackage
         return $path;
     }
 
+    /** Validate the same wire contract before enqueueing and again on the agent. */
+    public static function uploadBytes(array $args): string
+    {
+        try {
+            $path=self::path($args['path']??'');
+        } catch (InvalidArgumentException $e) {
+            throw new InvalidArgumentException('INVALID_UPLOAD_PATH: use a relative path without traversal');
+        }
+        foreach (explode('/',$path) as $component) {
+            if (preg_match('/^(?:\.git$|\.devmcp(?:-|$)|\.project)/iD',$component))
+                throw new InvalidArgumentException('RESERVED_UPLOAD_PATH: project metadata is protected');
+        }
+        if (preg_match('~^releases(?:/|$)~iD',$path))
+            throw new InvalidArgumentException('RESERVED_UPLOAD_PATH: managed releases are immutable');
+        $offset=$args['offset']??null;
+        $size=$args['size']??null;
+        $encoded=$args['data']??null;
+        if (!is_int($offset) || !is_int($size) || $offset<0 || $size<0 || $offset>$size || $size>20971520
+            || !is_bool($args['overwrite']??false) || !is_string($args['sha256']??null)
+            || !preg_match('/^[a-f0-9]{64}$/D',$args['sha256']))
+            throw new InvalidArgumentException('INVALID_UPLOAD_METADATA: check offset, size, overwrite and lowercase SHA-256');
+        $bytes=is_string($encoded) && strlen($encoded)<=32768 ? base64_decode($encoded,true) : false;
+        if ($bytes===false || base64_encode($bytes)!==$encoded || ($bytes==='' && $size!==0)
+            || $offset+strlen($bytes)>$size)
+            throw new InvalidArgumentException('INVALID_UPLOAD_CHUNK: check base64, byte range and 24576-byte chunk size');
+        return $bytes;
+    }
+
     public static function validate(array $package, bool $external = false): array
     {
         self::projectId($package['project_id'] ?? '');

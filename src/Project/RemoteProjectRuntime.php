@@ -150,6 +150,11 @@ class RemoteProjectRuntime
                 return ['project_id'=>$id,'deployment_id'=>$job['deployment_id'],'workspace_path'=>$workspace,
                     'attached'=>true,'manifest_path'=>$manifest,'workspace_created'=>false];
             }
+            if ($job['action']==='upload') {
+                if (($job['repository']??null)!=='local/'.$id)
+                    throw new RuntimeException('UPLOAD_IDENTITY_MISMATCH: expected an attached directory');
+                return static::uploadChunk($workspace,$job['arguments']??[],$job['deployment_id']);
+            }
             if (in_array($job['action'],['list','read','stat','find'],true))
                 return static::inspect($workspace,['attached'=>true,'project_id'=>$id],$job['action'],$job['arguments']);
         } else {
@@ -193,54 +198,101 @@ class RemoteProjectRuntime
         return json_decode($out,true,32,JSON_THROW_ON_ERROR);
     }
 
-    protected static function uploadChunk(string $workspace, array $args): array
+    private static function uploadTarget(string $workspace,string $path): ?array
     {
-        $path = RemoteProjectPackage::path($args['path'] ?? '');
-        if (str_starts_with($path, 'releases/') || str_starts_with($path, '.devmcp-') || str_starts_with($path, '.project')) {
-            throw new RuntimeException('Reserved project path');
+        clearstatcache(true);
+        $target=$workspace.'/'.$path;
+        $parent=dirname($target);
+        if (!is_dir($parent)) throw new RuntimeException('UPLOAD_PARENT_MISSING: destination directory must exist');
+        if (realpath($parent)!==$parent || is_link($target))
+            throw new RuntimeException('UNSAFE_UPLOAD_PATH: linked or noncanonical destination');
+        $dir=$parent;
+        while ($dir!==$workspace) {
+            $stat=lstat($dir);
+            if (!$stat || $stat['uid']!==static::owner() || ($stat['mode']&0022))
+                throw new RuntimeException('UNSAFE_UPLOAD_PARENT: untrusted directory owner or permissions');
+            $dir=dirname($dir);
         }
-        $offset = $args['offset'] ?? null;
-        $size = $args['size'] ?? null;
-        $sha = $args['sha256'] ?? null;
-        $encoded = $args['data'] ?? null;
-        if (!is_int($offset) || $offset < 0 || !is_int($size) || $size < 0 || $size > 20971520
-            || !is_string($sha) || preg_match('/^[a-f0-9]{64}$/D', $sha) !== 1
-            || !is_string($encoded) || strlen($encoded) > 65536) throw new RuntimeException('Invalid upload chunk');
-        $bytes = base64_decode($encoded, true);
-        if (!is_string($bytes) || strlen($bytes) > 49152 || $offset + strlen($bytes) > $size) throw new RuntimeException('Invalid upload bytes');
-        $staging = $workspace . '/.devmcp-transfer';
+        if (!file_exists($target)) return null;
+        $stat=lstat($target);
+        if (!$stat || !is_file($target) || $stat['uid']!==static::owner() || $stat['nlink']!==1
+            || ($stat['mode']&07022) || realpath($target)!==$target)
+            throw new RuntimeException('UNSAFE_UPLOAD_TARGET: expected an owned regular file without links');
+        return $stat;
+    }
+
+    protected static function uploadChunk(string $workspace,array $args,?string $attachment=null): array
+    {
+        $bytes=RemoteProjectPackage::uploadBytes($args);
+        $path=$args['path'];
+        $size=$args['size'];
+        $offset=$args['offset'];
+        $sha=$args['sha256'];
+        $overwrite=$args['overwrite']??false;
+        if ($overwrite && $attachment===null) throw new RuntimeException('OVERWRITE_NOT_ALLOWED: not a local attachment');
+        $target=$workspace.'/'.$path;
+        $next=$offset+strlen($bytes);
+        $receipt=['next_offset'=>$size,'committed'=>true,'path'=>$path,'sha256'=>$sha,'size'=>$size];
+        $initial=self::uploadTarget($workspace,$path);
+        if ($initial) {
+            if (!$overwrite && $next===$size && $initial['size']===$size && hash_file('sha256',$target)===$sha
+                && file_get_contents($target,false,null,$offset)===$bytes)
+                return $receipt+['duplicate'=>true,'overwritten'=>false];
+            if (!$overwrite) throw new RuntimeException($attachment===null
+                ? 'UPLOAD_EXISTS: managed destinations cannot be replaced'
+                : 'UPLOAD_EXISTS: destination already exists. Replacement requires overwrite=true.');
+        }
+
+        // Keep partial files outside the attached tree and separate create/replace sessions.
+        $staging=($attachment===null?$workspace:dirname($workspace)).'/.devmcp-transfer';
         static::directory($staging);
-        $id = hash('sha256', $path . "\0" . $sha . "\0" . $size);
-        $part = $staging . '/' . $id . '.part';
-        $target = $workspace . '/' . $path;
-        if ($offset + strlen($bytes) === $size && is_file($target) && !is_link($target)
-            && filesize($target) === $size && hash_file('sha256', $target) === $sha) {
-            return ['next_offset'=>$size,'committed'=>true,'duplicate'=>true,'path'=>$path,'sha256'=>$sha];
+        if ($attachment!==null) {
+            $staging.='/'.$attachment;
+            static::directory($staging);
+            if (!chmod($staging,0700)) throw new RuntimeException('UPLOAD_STAGING_DENIED');
         }
-        if (is_link($part)) throw new RuntimeException('Unsafe staging file');
-        $handle = fopen($part, 'c+b');
-        if (!is_resource($handle) || !flock($handle, LOCK_EX)) throw new RuntimeException('Upload lock unavailable');
+        $part=$staging.'/'.hash('sha256',$path."\0".$sha."\0".$size.($overwrite?"\0replace":'')).'.part';
+        if (is_link($part) || (file_exists($part) && (!is_file($part) || fileowner($part)!==static::owner() || lstat($part)['nlink']!==1)))
+            throw new RuntimeException('UNSAFE_UPLOAD_STAGING');
+        if ($offset!==0 && !file_exists($part)) throw new RuntimeException('UPLOAD_OFFSET_MISMATCH: start at offset 0');
+        $handle=fopen($part,'c+b');
+        if (!$handle) throw new RuntimeException('UPLOAD_STAGING_DENIED');
         try {
-            $current = fstat($handle)['size'];
-            if ($current !== $offset) {
-                if ($current >= $offset + strlen($bytes)) {
-                    fseek($handle, $offset);
-                    if (fread($handle, strlen($bytes)) === $bytes) return ['next_offset'=>$current,'duplicate'=>true];
+            if (!flock($handle,LOCK_EX)) throw new RuntimeException('UPLOAD_LOCK_UNAVAILABLE');
+            clearstatcache(true);
+            $stat=fstat($handle);
+            if (!is_file($part) || is_link($part) || fileinode($part)!==$stat['ino'] || $stat['nlink']!==1)
+                throw new RuntimeException('UPLOAD_CHANGED: retry the chunk');
+            $current=$stat['size'];
+            if ($current!==$offset) {
+                if ($current<$next || fseek($handle,$offset)!==0 || fread($handle,strlen($bytes))!==$bytes)
+                    throw new RuntimeException('UPLOAD_OFFSET_MISMATCH: expected offset '.$current);
+                if ($current<$size) return ['next_offset'=>$current,'committed'=>false,'duplicate'=>true];
+            } else {
+                if (fseek($handle,0,SEEK_END)!==0 || fwrite($handle,$bytes)!==strlen($bytes) || !fflush($handle)) {
+                    ftruncate($handle,$offset);
+                    throw new RuntimeException('UPLOAD_WRITE_FAILED');
                 }
-                throw new RuntimeException('Upload offset mismatch');
+                if ($next<$size) return ['next_offset'=>$next,'committed'=>false];
             }
-            if (fseek($handle, 0, SEEK_END) !== 0 || fwrite($handle, $bytes) !== strlen($bytes)) throw new RuntimeException('Upload write failed');
-            fflush($handle);
-            $next = $offset + strlen($bytes);
-        } finally { flock($handle, LOCK_UN); fclose($handle); }
-        if ($next !== $size) return ['next_offset'=>$next,'committed'=>false];
-        if (hash_file('sha256', $part) !== $sha) throw new RuntimeException('SHA256 mismatch');
-        $target = $workspace . '/' . $path;
-        $parent = dirname($target);
-        $resolved = realpath($parent);
-        if ($resolved === false || ($resolved !== $workspace && !str_starts_with($resolved . '/', $workspace . '/')) || $resolved !== $parent || is_link($target) || file_exists($target)) throw new RuntimeException('Unsafe or occupied destination');
-        if (!rename($part, $target)) throw new RuntimeException('Upload publication failed');
-        return ['next_offset'=>$next,'committed'=>true,'path'=>$path,'sha256'=>$sha];
+            if (fstat($handle)['size']!==$size || !hash_equals($sha,hash_file('sha256',$part))) {
+                unlink($part);
+                throw new RuntimeException('UPLOAD_SHA256_MISMATCH: restart at offset 0. Destination unchanged.');
+            }
+            $existing=self::uploadTarget($workspace,$path);
+            if ($existing && !$overwrite) throw new RuntimeException('UPLOAD_EXISTS: replacement not authorized');
+            if ($existing && !chmod($part,$existing['mode']&0777)) throw new RuntimeException('UPLOAD_MODE_FAILED');
+            if ($existing) {
+                if (!rename($part,$target)) throw new RuntimeException('UPLOAD_REPLACE_FAILED');
+            } else {
+                // link() is atomic and never replaces a concurrently created destination.
+                if (!link($part,$target)) throw new RuntimeException('UPLOAD_CREATE_FAILED: check permissions or existing file');
+                unlink($part);
+            }
+            return $receipt+['overwritten'=>$existing!==null];
+        } finally {
+            fclose($handle);
+        }
     }
 
     protected static function stage(string $workspace, array $package): void

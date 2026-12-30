@@ -183,12 +183,13 @@ final class ServerFactory
             ->addTool(static fn (): array => ['message' => 'Hello World', 'probe' => 'devmcp-tool-discovery-20261123'], 'hello_world', description: 'Sonde de découverte MCP sans effet de bord : retourne Hello World.')
             ->addTool([$hostTools, 'capabilities'], 'host_capabilities', description: 'Décrit les outils de développement et ports série disponibles sur l’hôte, sans exécuter de commande.')
             ->addTool([$tools, 'workspaceUploadRemote'], 'workspace_upload_remote',
-                description: 'Envoie un bloc binaire base64 vers un agent distant via job; attendre job_status succeeded avant le bloc suivant. Publication finale uniquement apres SHA256 complet.',
+                description: 'Envoie un bloc base64 de 24576 octets décodés maximum. Accepte les projets rattachés par project_attach_local. Indiquer overwrite=true sur chaque bloc pour remplacer un fichier rattaché. Attendre job_status succeeded et utiliser next_offset. Publication après contrôle SHA-256.',
                 inputSchema: ['type'=>'object','properties'=>[
                     'project'=>['type'=>'string'],'deployment_id'=>['type'=>['string','null']],
                     'path'=>['type'=>'string'],'offset'=>['type'=>'integer','minimum'=>0],
                     'size'=>['type'=>'integer','minimum'=>0,'maximum'=>20971520],
-                    'sha256'=>['type'=>'string'],'data'=>['type'=>'string','maxLength'=>65536]
+                    'sha256'=>['type'=>'string'],'data'=>['type'=>'string','maxLength'=>32768],
+                    'overwrite'=>['type'=>'boolean','default'=>false,'description'=>'Remplacement explicite sur un dossier rattaché uniquement.']
                 ],'required'=>['project','path','offset','size','sha256','data'],'additionalProperties'=>false])
             ->addTool([$tools, 'workspaceUpload'], 'workspace_upload', description: 'Transfère un fichier vers un workspace local accessible en écriture. begin exige mode, size et sha256, ainsi que path en mode persistent. Pour chunk, fournir upload_id et data en Base64. Pour finaliser un fichier temporaire, utiliser commit ici. Pour publier un fichier persistant, utiliser workspace_upload_commit.', inputSchema: [
                 'type'=>'object', 'properties'=>[

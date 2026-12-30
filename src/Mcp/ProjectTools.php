@@ -34,14 +34,21 @@ final class ProjectTools
     ) {
     }
 
-    /**
-     * @return array{projects: list<array<string, mixed>>, host: array<string, mixed>}
-     */
-    public function workspaceUploadRemote(string $project, string $path, int $offset, int $size, string $sha256, string $data, ?string $deployment_id = null): array
+    public function workspaceUploadRemote(string $project, string $path, int $offset, int $size,
+        string $sha256, string $data, ?string $deployment_id = null, bool $overwrite = false): array
     {
-        if ($this->remoteTools === null) throw new InvalidArgumentException('Remote registry unavailable');
-        $remote = $deployment_id === null ? $this->remoteTools : $this->remoteTools->forDeployment($project, $deployment_id);
-        return $remote->uploadChunk($project, $path, $offset, $size, $sha256, $data);
+        try {
+            $remote=$this->selectedRemote($project,$deployment_id);
+            if ($remote===null) throw new InvalidArgumentException('REMOTE_DEPLOYMENT_REQUIRED: choose an enrolled remote deployment');
+            return $remote->uploadChunk($project,$path,$offset,$size,$sha256,$data,$overwrite);
+        } catch (\Mcp\Exception\ToolCallException $e) {
+            throw $e;
+        } catch (InvalidArgumentException $e) {
+            throw new \Mcp\Exception\ToolCallException($e->getMessage());
+        } catch (\Throwable $e) {
+            error_log('devmcp remote upload: '.get_class($e));
+            throw new \Mcp\Exception\ToolCallException('UPLOAD_QUEUE_UNAVAILABLE: check deployment, agent status and hosting permission');
+        }
     }
 
     public function workspaceUpload(string $project, string $operation, ?string $upload_id = null, ?string $path = null, ?string $mode = null, ?int $size = null, ?string $sha256 = null, ?string $data = null, bool $overwrite = false): array

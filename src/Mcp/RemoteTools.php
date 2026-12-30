@@ -14,8 +14,7 @@ use RuntimeException;
 use Mcp\Exception\ToolCallException;
 
 /**
- * MCP access to approved remote read-only deployments.
- * Uses the existing bounded queue; no shell, SSH or remote write access.
+ * MCP access to enrolled deployments through the authenticated agent queue.
  */
 final class RemoteTools
 {
@@ -44,18 +43,30 @@ final class RemoteTools
             \Cowprod\DevMcp\Project\CowprodDeploymentRegistry::configured($this->db,$this->catalogueConfig),$this->catalogueConfig);
     }
 
-    public function uploadChunk(string $project, string $path, int $offset, int $size, string $sha256, string $data): array
+    public function uploadChunk(string $project, string $path, int $offset, int $size, string $sha256, string $data, bool $overwrite=false): array
     {
-        $record = $this->projectQueue()->project($project);
-        if ($record === null || (int) $record['ready'] !== 1) throw new RuntimeException('Remote workspace not ready');
-        \Cowprod\DevMcp\Project\RemoteProjectPackage::path($path);
-        if (str_starts_with($path, 'releases/') || str_starts_with($path, '.devmcp-') || str_starts_with($path, '.project')) throw new RuntimeException('Reserved path');
-        if ($offset < 0 || $size < 0 || $size > 20971520 || $offset > $size || preg_match('/^[a-f0-9]{64}$/D',$sha256)!==1 || strlen($data)>32768) throw new RuntimeException('Invalid upload metadata');
-        $bytes=base64_decode($data,true);
-        if (!is_string($bytes) || strlen($bytes)>24576 || $offset+strlen($bytes)>$size) throw new RuntimeException('Invalid upload chunk');
-        return $this->projectQueue()->enqueue($project,'upload',['arguments'=>[
-            'path'=>$path,'offset'=>$offset,'size'=>$size,'sha256'=>$sha256,'data'=>$data
-        ]]);
+        $queue=$this->projectQueue();
+        $record=$queue->project($project);
+        if (!$record || !$record['ready']) self::reject('WORKSPACE_NOT_READY','An active remote workspace is required.');
+        $arguments=compact('path','offset','size','sha256','data','overwrite');
+        \Cowprod\DevMcp\Project\RemoteProjectPackage::uploadBytes($arguments);
+        if ($record['repository']==='local/'.$project) {
+            if (!(new \Cowprod\DevMcp\Project\DeploymentRegistry($this->db))->get($record['deployment_id'])['enabled'])
+                self::reject('DEPLOYMENT_DISABLED','Enable this deployment before writing.');
+            $capabilities=new \Cowprod\DevMcp\Distributed\Registry\MachineCapabilities($this->db);
+            if (!$capabilities->get($record['machine_id'])['hosting'])
+                self::reject('HOSTING_DISABLED','The agent does not authorize hosting operations.');
+            try {
+                $queue->assertMachineReady($record['machine_id']);
+            } catch (\PDOException $e) {
+                throw $e;
+            } catch (RuntimeException $e) {
+                self::reject('AGENT_NOT_READY','An active project-capable agent is required.');
+            }
+            return array_replace($queue->enqueue($project,'native',['action'=>'upload','arguments'=>$arguments]),['action'=>'upload']);
+        }
+        if ($overwrite) self::reject('OVERWRITE_NOT_ALLOWED','Only explicitly attached local directories support replacement.');
+        return $queue->enqueue($project,'upload',['arguments'=>$arguments]);
     }
 
     public function createRemoteWorkspace(string $project, ?array $initialTheme=null): array

@@ -402,6 +402,21 @@ final class RemoteProjectCreationMySqlTest extends TestCase
         $names=array_column($call('action_list')['actions'],'id');
         self::assertNotContains('workspace.sync',$names);
         foreach (\Cowprod\DevMcp\Project\NativeActions::ACTIONS as $id=>$description) self::assertContains($id,$names);
+        $upload=['deployment_id'=>$job['deployment_id'],'offset'=>0,'size'=>3,'data'=>base64_encode('abc'),
+            'sha256'=>hash('sha256','abc'),'overwrite'=>true];
+        $bad=\Cowprod\DevMcp\Tests\Support\McpWireClient::call($tools,'workspace_upload_remote',
+            ['project'=>$this->project,'path'=>'../bad']+$upload);
+        self::assertTrue($bad['result']['isError']??false,json_encode($bad));
+        self::assertStringContainsString('INVALID_UPLOAD_PATH',$bad['result']['content'][0]['text']);
+        self::assertNull($q->claim($this->machine));
+        $sent=$call('workspace_upload_remote',['path'=>'app/src/test.txt']+$upload);
+        $write=$q->claim($this->machine);
+        self::assertSame($sent['job_id'],$write['id']);
+        self::assertSame('upload',$write['action']);
+        self::assertTrue($write['attached']);
+        self::assertTrue($write['arguments']['overwrite']);
+        self::assertSame($path,$write['workspace_path']);
+        $q->finish($this->machine,$write['id'],['ok'=>true,'data'=>['committed'=>true]]);
         $run=$call('action_start',['action'=>'rust.run','arguments'=>['args'=>['--test',';echo literal']]]);
         self::assertArrayHasKey('job_id',$run,json_encode($run));
         $job=$q->claim($this->machine,true);

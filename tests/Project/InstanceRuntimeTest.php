@@ -60,4 +60,56 @@ final class InstanceRuntimeTest extends TestCase
         try{$this->executeJob($other);self::fail('Outside root accepted');}catch(RuntimeException $e){self::assertStringContainsString('outside approved',$e->getMessage());}
         self::assertDirectoryDoesNotExist($this->root.'/outside-root');
     }
+
+    public function testAttachedUploadChecksIntegrityPathsAndReplacement(): void
+    {
+        $job=$this->job($this->a,$this->b,'upload');
+        $job['operation']='native';
+        $job['repository']='local/shared-app';
+        $job['attached']=true;
+        $job['action']='upload';
+        $workspace=$job['workspace_path'];
+        mkdir($workspace.'/src',0755,true);
+        $target=$workspace.'/src/demo.txt';
+        $upload=function(string $data,array $options=[])use($job){
+            $job['arguments']=$options+['path'=>'src/demo.txt','data'=>base64_encode($data),
+                'offset'=>0,'size'=>strlen($data),'sha256'=>hash('sha256',$data)];
+            return $this->executeJob($job);
+        };
+        $reject=function($code,$options=[])use($upload){
+            try {
+                $upload('two',$options);
+                self::fail('Unsafe upload accepted');
+            } catch (\InvalidArgumentException|RuntimeException $error) {
+                self::assertStringContainsString($code,$error->getMessage());
+            }
+        };
+        $parts=['size'=>3,'sha256'=>hash('sha256','one')];
+        self::assertFalse($upload('on',$parts)['committed']);
+        self::assertFileDoesNotExist($target);
+        self::assertTrue($upload('on',$parts)['duplicate']);
+        self::assertTrue($upload('e',['offset'=>2]+$parts)['committed']);
+        self::assertTrue($upload('e',['offset'=>2]+$parts)['duplicate']);
+        chmod($target,0640);
+        $reject('UPLOAD_EXISTS');
+        $reject('UPLOAD_SHA256_MISMATCH',['sha256'=>str_repeat('f',64),'overwrite'=>true]);
+        self::assertSame('one',file_get_contents($target));
+        self::assertTrue($upload('two',['overwrite'=>true])['overwritten']);
+        clearstatcache();
+        self::assertSame(0640,fileperms($target)&0777);
+        self::assertSame('two',file_get_contents($target));
+        $reject('INVALID_UPLOAD_PATH',['path'=>'../outside']);
+        $reject('INVALID_UPLOAD_PATH',['path'=>'/tmp/outside']);
+        $reject('RESERVED_UPLOAD_PATH',['path'=>'src/.GIT/config']);
+        $reject('RESERVED_UPLOAD_PATH',['path'=>'.project.json']);
+        $reject('UPLOAD_PARENT_MISSING',['path'=>'missing/file']);
+        $reject('INVALID_UPLOAD_CHUNK',['data'=>'???']);
+        symlink($workspace.'/src',$workspace.'/alias');
+        symlink($target,$workspace.'/link');
+        $reject('UNSAFE_UPLOAD_PATH',['path'=>'alias/demo.txt','overwrite'=>true]);
+        $reject('UNSAFE_UPLOAD_PATH',['path'=>'link','overwrite'=>true]);
+        self::assertSame('two',file_get_contents($target));
+        self::assertFileDoesNotExist($workspace.'/.project.json');
+        self::assertDirectoryDoesNotExist($workspace.'/.devmcp-transfer');
+    }
 }
