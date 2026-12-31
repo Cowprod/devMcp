@@ -33,6 +33,7 @@ Sur TouchDeck, la mise à jour installe automatiquement les unités, la dépenda
 Le quota de huit échecs en cinq minutes s’applique par projet dans un processus unique et repart à zéro au redémarrage.
 Un PIN partagé ne permet pas de révoquer un seul testeur. Le service ne crée aucune inscription Apple.
 Le projet devmcp expose les actions de gestion par socket UNIX privée pour
-Nearby Places et les projets déjà configurés (présence de access.json, même
-désactivés). Les actions enable et rotate acceptent un PIN choisi via MCP.
+les projets ayant une IPA signée pour appareil avec un ticket correspondant,
+les projets déjà configurés (même désactivés) et le pilote Nearby Places.
+La découverte ne crée aucun fichier access.json et ne publie aucune version. Les actions enable et rotate acceptent un PIN choisi via MCP.
 Voir [le contrat de distribution](../docs/IOS-BUILDS.md).

@@ -1,4 +1,4 @@
-"""Private publisher. Only this process needs access to the build store."""
+"""Private publisher and build metadata checks shared with the control socket."""
 import argparse
 import fcntl
 import hashlib
@@ -41,14 +41,14 @@ def configure(folder, enabled, pin=None):
     return pin
 
 
-def publish(folder, source, job):
+def build_record(source, job):
     if not re.fullmatch('[a-f0-9]{32}', job):
         return
     meta, binary = [source / (job + ext) for ext in ('.json', '.bin')]
-    if meta.is_symlink() or binary.is_symlink() or not binary.is_file():
+    if meta.is_symlink() or binary.is_symlink() or not meta.is_file() or not binary.is_file():
         return
     rec = json.loads(meta.read_bytes())
-    if rec['project_id'] != folder.name or rec['job_id'] != job:
+    if rec['job_id'] != job or not SLUG.fullmatch(rec['project_id']):
         return
     a = rec['artifact']
     target = a['target']
@@ -58,8 +58,29 @@ def publish(folder, source, job):
     if not re.fullmatch('[a-f0-9]{64}', token):
         return
     ticket = source / (token + '.ticket')
-    if ticket.is_symlink() or json.loads(ticket.read_bytes())['job_id'] != job:
+    if ticket.is_symlink() or not ticket.is_file() or json.loads(ticket.read_bytes())['job_id'] != job:
         return
+    return rec
+
+
+def ios_projects():
+    # Discovery only reads metadata. Publication still verifies the full binary.
+    for source in SOURCES:
+        for meta in source.glob('*.json'):
+            try:
+                rec = build_record(source, meta.stem)
+                if rec and rec['artifact']['target'] == 'device':
+                    yield rec['project_id']
+            except (OSError, KeyError, ValueError, TypeError):
+                continue  # An incomplete or expired job must not hide other apps.
+
+
+def publish(folder, source, job):
+    rec = build_record(source, job)
+    if not rec or rec['project_id'] != folder.name:
+        return
+    binary = source / (job + '.bin')
+    a = rec['artifact']
     index = folder / 'versions.json'
     rows = json.loads(index.read_bytes()) if index.exists() else []
     if any(v['id'] == job for v in rows):

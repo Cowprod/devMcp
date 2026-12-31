@@ -4,6 +4,7 @@ from pathlib import Path
 import plistlib
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -106,6 +107,54 @@ class TestPortal(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('token',rows[0])
 
 class TestControl(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Path(tmp.name)
+        sources = patch('publish.SOURCES', [self.store/'empty', self.store])
+        sources.start()
+        self.addCleanup(sources.stop)
+
+    def test_first_distribution_from_ipa(self):
+        from control import control
+        root = self.store/'portal'
+        root.mkdir()
+        job, token = 'a'*32, 'b'*64
+        meta = self.store/(job+'.json')
+        ticket = self.store/(token+'.ticket')
+        binary = self.store/(job+'.bin')
+        def request(action):
+            return control(action, root, 'fresh-app')
+        def record(target='device', signed=True):
+            meta.write_text(json.dumps(dict(project_id='fresh-app', job_id=job, token=token,
+                                            artifact=dict(target=target, signed=signed))))
+        record()
+        ticket.write_text(json.dumps(dict(job_id=job)))
+        self.assertIn('error', request('status'))
+        binary.write_bytes(b'fixture')
+        for target, signed in [('android', True), ('simulator', True), ('device', False)]:
+            record(target, signed)
+            self.assertIn('error', request('enable'))
+        record()
+        ticket.write_text(json.dumps(dict(job_id='wrong')))
+        self.assertIn('error', request('status'))
+        ticket.write_text(json.dumps(dict(job_id=job)))
+        (self.store/('c'*32+'.bin')).touch()
+        (self.store/('c'*32+'.json')).write_text('{')
+        self.assertIn('fresh-app', request('catalogue')['projects'])
+        self.assertEqual(request('status'), dict(enabled=False, versions=[]))
+        self.assertIn('error', request('rotate'))
+        self.assertFalse((root/'fresh-app').exists())
+        self.assertTrue(request('enable')['enabled'])
+        access = root/'fresh-app'/'access.json'
+        before = access.read_bytes()
+        self.assertTrue(request('status')['enabled'])
+        self.assertIn('error', request('enable'))
+        self.assertEqual(before, access.read_bytes())
+        binary.unlink()
+        self.assertTrue(request('rotate')['enabled'])
+        self.assertNotEqual(before, access.read_bytes())
+
     def test_pilot(self):
         from control import control
         with tempfile.TemporaryDirectory() as tmp:

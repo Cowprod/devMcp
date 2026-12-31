@@ -2,13 +2,16 @@
 import fcntl
 import json
 import sys
-from publish import ROOT, SLUG, configure
+from publish import ROOT, SLUG, configure, ios_projects
 
 
 def projects(root):
-    # The original pilot can be enabled on first installation. Other projects
-    # must already have been provisioned for public distribution by the operator.
+    # Preserve the legacy pilot and configured apps even after build cleanup.
     names = {'nearby-places'}
+    for slug in ios_projects():
+        folder = root / slug
+        if not folder.is_symlink() and not (folder / 'access.json').is_symlink():
+            names.add(slug)
     for folder in root.iterdir():
         access = folder / 'access.json'
         if SLUG.fullmatch(folder.name) and not folder.is_symlink() and access.is_file() and not access.is_symlink():

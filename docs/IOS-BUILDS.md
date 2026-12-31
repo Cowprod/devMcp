@@ -264,12 +264,15 @@ Une réponse transitoire 429, 502, 503 ou 504 sur la progression déclenche au
 maximum deux nouvelles tentatives après 2 et 4 secondes. Aucun redémarrage de
 commande ni nouvel export n’est déclenché. Un rejet du bail reste bloquant.
 
-Le PIN du portail est indépendant de \`ios.build\`. Appeler \`action_list\` sur
-\`devmcp\` pour voir les distributions configurées. Utiliser \`action_run\` sur ce
-même projet avec \`distribution.<projet>.status\` pour vérifier l’état.
-Si la distribution est inactive, utiliser \`enable\`. Si elle est active,
-\`rotate\` remplace le PIN et révoque les sessions et liens existants.
-\`disable\` suspend la distribution.
+Le PIN du portail est indépendant de `ios.build`. Appeler `action_list` sur
+`devmcp` pour découvrir les projets dès la réception d’une IPA signée
+pour appareil, même avant la création de `access.json`. Utiliser `action_run` sur ce
+même projet avec `distribution.<projet>.status` pour vérifier l’état.
+Avant la première activation, `enabled=false` et `versions=[]` sont normaux.
+Utiliser `enable` pour autoriser la publication au prochain cycle de synchronisation.
+Si la distribution est active,
+`rotate` remplace le PIN et révoque les sessions et liens existants.
+`disable` suspend la distribution.
 
 Pour \`enable\` et \`rotate\`, le champ facultatif \`arguments.pin\` est une chaîne
 de six chiffres ASCII, zéro initial compris. Vérifier \`ok=true\`,
