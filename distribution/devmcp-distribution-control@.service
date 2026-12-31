@@ -1,5 +1,5 @@
 [Unit]
-Description=Manage Nearby Places test access
+Description=Manage devMcp mobile distribution access
 [Service]
 User=www-data
 Group=devmcp-distribution

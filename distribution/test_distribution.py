@@ -37,6 +37,28 @@ class TestPortal(unittest.IsolatedAsyncioTestCase):
     async def login(self, pin):
         return await self.client.post('/demo', data={'pin':pin},headers={'Origin':ORIGIN},allow_redirects=False)
 
+    async def test_chosen_pin_and_session_revocation(self):
+        from control import dispatch
+        def change(verb, pin):
+            return dispatch(json.dumps(dict(project='demo', action=verb, pin=pin)), self.root)
+        response = await self.login(self.pin)
+        self.assertEqual(303, response.status)
+        old_cookie = response.cookies['__Host-distribution-demo'].value
+        self.assertEqual({'enabled': True, 'pin_source': 'provided'}, change('rotate', '012345'))
+        self.assertEqual(303, (await self.login('012345')).status)
+        access = json.loads((self.folder/'access.json').read_bytes())
+        self.assertFalse(valid(bytes.fromhex(access['key']), 'session:demo', old_cookie))
+        self.assertNotIn('pin', access)
+        saved = (self.folder/'access.json').read_bytes()
+        for bad in (None, '', 123456, '12345', '1234567', '123456\n', '１２３４５６', 'abc123'):
+            self.assertIn('error', change('rotate', bad))
+        self.assertIn('error', change('disable', '012345'))
+        self.assertEqual(saved, (self.folder/'access.json').read_bytes())
+        self.assertFalse(dispatch('{"project":"demo","action":"disable"}',self.root)['enabled'])
+        self.assertEqual('provided', change('enable', '000021')['pin_source'])
+        self.assertEqual(303, (await self.login('000021')).status)
+        self.assertEqual(403, (await self.login('012345')).status)
+
     async def test_install(self):
         self.build(1)
         self.build(2,'android')
@@ -96,3 +118,18 @@ class TestControl(unittest.TestCase):
             self.assertIn('pin',control('rotate',root))
             self.assertFalse(control('disable',root)['enabled'])
             self.assertIn('error',control('trackme-mobile',root))
+
+    def test_registered_projects_only(self):
+        from control import dispatch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for slug in ['other', '../escape', '/tmp', 'a/b']:
+                request = json.dumps(dict(project=slug, action='enable'))
+                self.assertIn('error', dispatch(request, root))
+            configure(root/'second', False)
+            self.assertIn('second', dispatch('{"action":"catalogue"}', root)['projects'])
+            response = dispatch('{"action":"enable","project":"second","pin":"000002"}', root)
+            self.assertEqual({'enabled': True, 'pin_source': 'provided'}, response)
+            self.assertFalse(dispatch('status', root)['enabled'])
+            self.assertIn('error', dispatch('{"action":"rotate","project":"second","unknown":1}',root))
+            self.assertNotIn('pin', dispatch('{"action":"status","project":"second"}',root))

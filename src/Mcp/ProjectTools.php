@@ -1234,36 +1234,52 @@ final class ProjectTools
             return [];
         }
         $actions = [];
-        foreach (['status' => 'État et versions', 'enable' => 'Activer et générer un PIN',
-                  'rotate' => 'Remplacer le PIN et révoquer les sessions', 'disable' => 'Suspendre la distribution'] as $verb => $label) {
-            $id = 'distribution.nearby-places.' . $verb;
-            $actions[$id] = ['id' => $id, 'description' => $label . ' — Nearby Places',
-                'target' => 'local', 'sync_allowed' => true, 'timeout_seconds' => 15,
-                'parameters' => [], 'artifacts' => []];
+        $catalogue=self::distributionRequest(['action'=>'catalogue']);
+        foreach ($catalogue['projects']??[] as $slug) {
+            if (!is_string($slug) || !preg_match('/^[a-z0-9][a-z0-9-]{0,62}$/D',$slug)) continue;
+            foreach (['status'=>'État et versions','enable'=>'Activer la distribution',
+                      'rotate'=>'Remplacer le PIN et révoquer les sessions','disable'=>'Suspendre la distribution'] as $verb=>$label) {
+                $id="distribution.$slug.$verb";
+                $parameters=[];
+                if (in_array($verb,['enable','rotate'],true)) {
+                    $parameters[]=['id'=>'pin','type'=>'string','required'=>false,'pattern'=>'^[0-9]{6}$',
+                        'description'=>'Six chiffres, zéro initial accepté. Omettre pour générer un PIN aléatoire.'];
+                }
+                $actions[$id]=['id'=>$id,'description'=>$label.' — '.$slug,'target'=>'local','sync_allowed'=>true,
+                    'timeout_seconds'=>15,'parameters'=>$parameters,'artifacts'=>[]];
+            }
         }
         return $actions;
     }
 
-    /** @return array<string,mixed> */
-    private function runDistribution(string $action, array $arguments): array
+    private static function distributionRequest(array $request): array
     {
-        if ($arguments !== []) {
-            throw new \InvalidArgumentException('Aucun argument attendu');
-        }
-        $this->remoteTools?->assertLocalMachineAction('devmcp.update');
-        $this->audit->append(['event' => 'distribution_requested', 'project' => 'devmcp', 'action' => $action]);
-        $stream = stream_socket_client('unix:///run/devmcp-distribution-control.sock', $errno, $error, 3);
-        if (!$stream) {
-            throw new \RuntimeException('Service de distribution indisponible');
-        }
+        $failure=['error'=>'Distribution service unavailable. Check status before retrying.'];
+        $stream=@stream_socket_client('unix:///run/devmcp-distribution-control.sock',$errno,$error,3);
+        if (!$stream) return $failure;
         try {
-            stream_set_timeout($stream, 15);
-            fwrite($stream, substr($action, strlen('distribution.nearby-places.')) . "\n");
-            $response = json_decode((string) fgets($stream, 16384), true, 8, JSON_THROW_ON_ERROR);
-            return ['ok' => !isset($response['error']), 'project' => 'devmcp', 'action' => $action, 'result' => $response];
+            stream_set_timeout($stream,15);
+            $payload=json_encode($request,JSON_THROW_ON_ERROR)."\n";
+            if (@fwrite($stream,$payload)!==strlen($payload)) return $failure;
+            $response=json_decode((string)fgets($stream,65536),true,8);
+            return is_array($response)?$response:$failure;
         } finally {
             fclose($stream);
         }
+    }
+
+    private function runDistribution(string $action, array $arguments): array
+    {
+        [, $slug, $verb]=explode('.',$action);
+        $identity=['project'=>'devmcp','action'=>$action];
+        if ($arguments!==[] && (!in_array($verb,['enable','rotate'],true) || array_keys($arguments)!==['pin']
+            || !is_string($arguments['pin']) || !preg_match('/^[0-9]{6}$/D',$arguments['pin']))) {
+            return $identity+['ok'=>false,'result'=>['error'=>'Only enable and rotate accept pin as a six-digit string.']];
+        }
+        $this->remoteTools?->assertLocalMachineAction('devmcp.update');
+        $this->audit->append(['event'=>'distribution_requested']+$identity);
+        $response=self::distributionRequest(['action'=>$verb,'project'=>$slug]+$arguments);
+        return $identity+['ok'=>!isset($response['error']),'result'=>$response];
     }
 
     /** Worker-only entrypoint; deliberately not exposed as an MCP tool. */
@@ -1342,7 +1358,7 @@ final class ProjectTools
             $this->rejectSynchronousAction($project, $action);
         }
         $projectDefinition = $this->localActionProject($project);
-        if (isset($this->distributionActions($projectDefinition)[$action])) {
+        if (str_starts_with($action,'distribution.') && isset($this->distributionActions($projectDefinition)[$action])) {
             return $this->runDistribution($action, $arguments);
         }
         $actionDefinition = $this->localActionDefinition($projectDefinition, $action);

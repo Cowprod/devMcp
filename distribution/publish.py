@@ -26,12 +26,15 @@ def write(path, obj):
     os.replace(f.name, path)
 
 
-def configure(folder, enabled):
+def configure(folder, enabled, pin=None):
+    if pin is not None and (not enabled or not isinstance(pin, str) or not re.fullmatch('[0-9]{6}', pin)):
+        raise ValueError('Expected exactly six ASCII digits')
     folder.mkdir(mode=0o750, exist_ok=True)
     if not enabled:
         write(folder / 'access.json', {})
         return
-    pin = f'{secrets.randbelow(1000000):06}'
+    if pin is None:
+        pin = f'{secrets.randbelow(1000000):06}'
     salt = secrets.token_hex(16)
     write(folder / 'access.json', dict(salt=salt, verifier=digest(pin, salt),
                                       key=secrets.token_hex(32)))

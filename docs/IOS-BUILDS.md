@@ -264,11 +264,16 @@ Une réponse transitoire 429, 502, 503 ou 504 sur la progression déclenche au
 maximum deux nouvelles tentatives après 2 et 4 secondes. Aucun redémarrage de
 commande ni nouvel export n’est déclenché. Un rejet du bail reste bloquant.
 
-Le PIN du portail est indépendant de \`ios.build\`. Le pilote Nearby Places se
-gère avec \`action_run\`, projet \`devmcp\`, sans arguments supplémentaires.
-Utiliser \`distribution.nearby-places.status\` pour voir l’état et les versions.
-Si la distribution est inactive, \`distribution.nearby-places.enable\` l’active
-et génère un PIN à six chiffres. Si elle est active, une rotation explicite
-avec \`distribution.nearby-places.rotate\` invalide les anciens accès. Le nouveau
-PIN est retourné une seule fois dans \`result.pin\`. Ne jamais le joindre à un job.
-La commande \`distribution.nearby-places.disable\` suspend la distribution.
+Le PIN du portail est indépendant de \`ios.build\`. Appeler \`action_list\` sur
+\`devmcp\` pour voir les distributions configurées. Utiliser \`action_run\` sur ce
+même projet avec \`distribution.<projet>.status\` pour vérifier l’état.
+Si la distribution est inactive, utiliser \`enable\`. Si elle est active,
+\`rotate\` remplace le PIN et révoque les sessions et liens existants.
+\`disable\` suspend la distribution.
+
+Pour \`enable\` et \`rotate\`, le champ facultatif \`arguments.pin\` est une chaîne
+de six chiffres ASCII, zéro initial compris. Vérifier \`ok=true\`,
+\`result.enabled=true\` et \`result.pin_source="provided"\`. Le code choisi
+n’est pas renvoyé. Sans ce champ, \`result.pin_source="generated"\` indique
+un PIN aléatoire affiché une seule fois dans \`result.pin\`. Ne pas transmettre
+le PIN dans un job ni dans les journaux.
