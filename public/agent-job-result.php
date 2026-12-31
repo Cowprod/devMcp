@@ -88,6 +88,13 @@ try {
     if ($iosHeartbeat || $iosUpload) {
         $db->beginTransaction();
         try{
+            // Authenticated progress is also proof of presence. Use machine-first lock order
+            // as in project acceptance, without a second HTTP request for every build stage.
+            if ($iosHeartbeat) {
+                $seen=$db->prepare("UPDATE dm_machine SET last_seen_at=UTC_TIMESTAMP(6)
+                    WHERE id=? AND status='active' AND (last_seen_at IS NULL OR last_seen_at<DATE_SUB(UTC_TIMESTAMP(6),INTERVAL 30 SECOND))");
+                $seen->execute([$machineId]);
+            }
             $select=$db->prepare("SELECT operation,claimed_at,result_json FROM dm_remote_project_job WHERE id=? AND machine_id=? AND state='claimed' AND operation IN ('ios_build','android_build','native') FOR UPDATE");
             $select->execute([$payload['job_id'],$machineId]);
             $previous=$select->fetch(PDO::FETCH_ASSOC);

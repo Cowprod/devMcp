@@ -254,3 +254,21 @@ No new SQL table, arbitrary commands, private key export or account credential s
 For managed `ios.build` and `android.build`, the exact commit may belong to any existing branch of the registered repository. The central fetches and prunes that repository's branch refs before checking reachability; tag-only, unknown and no-longer-reachable commits are refused. The repository allowlist, exact SHA, file/path validation and snapshot limits remain enforced. No branch is merged or selected implicitly. Hosting create/sync/deploy retain their existing default-branch policy.
 
 Source capture happens before queue insertion. A refusal returns an MCP tool error with a fixed `SOURCE_*` code and `job_created: false`, rather than an internal transport error. Git stderr, local paths and credentials are never included. `ios.capabilities` does not capture source, which explains why it can succeed while source preparation fails for a build. Known failures are logged by code, project and operation only. A successful build submission returns the existing persistent `job_id`; its status must still be checked through completion and artifact availability.
+
+## Progression et distribution protégée
+
+Chaque changement d’étape et chaque point de progression durable transmettent
+un seul message à \`/v1/agent/job-result\`. Ce message renouvelle le bail et tient
+à jour la présence de la machine. Les pings d’annonce de l’agent restent distincts.
+Une réponse transitoire 429, 502, 503 ou 504 sur la progression déclenche au
+maximum deux nouvelles tentatives après 2 et 4 secondes. Aucun redémarrage de
+commande ni nouvel export n’est déclenché. Un rejet du bail reste bloquant.
+
+Le PIN du portail est indépendant de \`ios.build\`. Le pilote Nearby Places se
+gère avec \`action_run\`, projet \`devmcp\`, sans arguments supplémentaires.
+Utiliser \`distribution.nearby-places.status\` pour voir l’état et les versions.
+Si la distribution est inactive, \`distribution.nearby-places.enable\` l’active
+et génère un PIN à six chiffres. Si elle est active, une rotation explicite
+avec \`distribution.nearby-places.rotate\` invalide les anciens accès. Le nouveau
+PIN est retourné une seule fois dans \`result.pin\`. Ne jamais le joindre à un job.
+La commande \`distribution.nearby-places.disable\` suspend la distribution.

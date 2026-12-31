@@ -276,16 +276,23 @@ final class MacIosRuntime
         if($argv[0]==='/usr/bin/xcodebuild'&&in_array('-exportArchive',$argv,true))$environment=self::exportEnvironment($environment);
         $p=proc_open($argv,[0=>['file','/dev/null','r'],1=>['file',$log,'a'],2=>['file',$log,'a']],$pipes,$cwd,$environment);
         if(!is_resource($p))throw new RuntimeException('iOS build process unavailable');
-        $start=microtime(true);$lastHeartbeat=0.0;
+        $start=microtime(true);$lastHeartbeat=$start;
         $stage=self::commandStage($argv);
-        $pid=proc_get_status($p)['pid']??null;
-        self::progress($stage,is_int($pid)?$pid:null,$log,0);
+        $status=proc_get_status($p);
+        $pid=$status['pid']??null;
+        try {
+            self::progress($stage,is_int($pid)?$pid:null,$log,0);
+        } catch (\Throwable $error) {
+            if ($status['running']) proc_terminate($p);
+            proc_close($p);
+            throw $error;
+        }
         do {
             if(self::$heartbeat!==null&&microtime(true)-$lastHeartbeat>20){
                 try{self::progress($stage,is_int($pid)?$pid:null,$log,(int)(microtime(true)-$start));$lastHeartbeat=microtime(true);}
                 catch(\Throwable $error){proc_terminate($p);proc_close($p);throw $error;}
             }
-            $status=proc_get_status($p);
+            if ($status['running']) $status=proc_get_status($p);
             if(!$status['running'])break;
             if(microtime(true)-$start>1800||is_file($log)&&filesize($log)>33554432){proc_terminate($p);proc_close($p);throw new RuntimeException('iOS build exceeded its time or log limit');}
             usleep(200000);clearstatcache(true,$log);

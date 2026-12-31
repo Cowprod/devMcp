@@ -6,6 +6,28 @@ use RuntimeException;
 /** User LaunchAgents implement the same verified project operations on macOS. */
 final class MacProjectRuntime extends RemoteProjectRuntime
 {
+    /** A job heartbeat renews both the lease and machine presence. Never fan it out to /ping. */
+    public static function mobileHeartbeat(callable $post,string $id,string $operation,array $progress,?callable $pause=null): void
+    {
+        $queue=$operation==='android_build'?'mobile-heartbeat':'ios-heartbeat';
+        $payload=['protocol_version'=>1,'queue'=>$queue,'job_id'=>$id,'result'=>['running'=>true]+$progress];
+        $pause??=static fn(int $seconds)=>sleep($seconds);
+        for ($attempt=1;;++$attempt) {
+            try {
+                $reply=$post('/v1/agent/job-result',$payload);
+                if (($reply['ok']??false)!==true) throw new RuntimeException('Heartbeat not acknowledged');
+                return;
+            } catch (RuntimeException $error) {
+                // Retry only replayable progress, never a build, claim or cleanup request.
+                if ($attempt>=3 || !in_array($error->getCode(),[429,502,503,504,-7,-28,-52,-55,-56],true)) {
+                    $stage=$progress['stage']??'running';
+                    throw new RuntimeException("$queue ($stage) failed after $attempt attempt(s): ".$error->getMessage(),0,$error);
+                }
+                $pause(2**$attempt);
+            }
+        }
+    }
+
     public static function run(array $job, array $policy): array
     {
         if(($job['operation']??null)==='agent_update'){

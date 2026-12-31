@@ -26,15 +26,21 @@ try {
         curl_reset($ch); // Retain the verified connection across sequential chunks.
         curl_setopt($ch, CURLOPT_URL, $config['central_url'].$endpoint);
         $nativeBeat=($payload['queue']??'')==='native-heartbeat';
+        $mobileBeat=in_array($payload['queue']??'', ['ios-heartbeat','mobile-heartbeat'],true);
         $artifact = in_array($payload['queue'] ?? '', ['ios-artifact','mobile-artifact'], true);
         curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),
             CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.$credential,'X-DevMcp-Machine: '.$config['machine_id']],
-            CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>($nativeBeat ? 2 : ($artifact ? 20 : 30)),CURLOPT_CAINFO=>$config['ca_file'],
+            CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>($nativeBeat ? 2 : ($mobileBeat ? 5 : ($artifact ? 20 : 30))),CURLOPT_CAINFO=>$config['ca_file'],
             CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_FOLLOWLOCATION=>false]);
         $attempts = $artifact ? 3 : 15;
         for($attempt=0;$attempt<$attempts;++$attempt){
             $body=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$errno=curl_errno($ch);
-            if ($nativeBeat) break;
+            if ($nativeBeat || $mobileBeat) break;
+            if ($endpoint==='/v1/agent/ping' && in_array($status,[429,502,503,504],true)) {
+                if ($attempt>=2) break;
+                sleep(2 << $attempt);
+                continue;
+            }
             if ($artifact) {
                 // The store verifies replayed bytes, including the final chunk.
                 if (!in_array($errno, [CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT, CURLE_SEND_ERROR, CURLE_RECV_ERROR, CURLE_GOT_NOTHING], true)
@@ -53,7 +59,10 @@ try {
             if (is_string($reason) && preg_match('/^artifact_[a-z_]{1,48}$/D', $reason))
                 throw new RuntimeException("Central server rejected upload ($reason)");
         }
-        if(!is_string($body)||$status!==200||strlen($body)>16*1024*1024)throw new RuntimeException('Central request failed (HTTP '.(int)$status.'; curl_errno='.(int)$errno.')');
+        if(!is_string($body)||$status!==200||strlen($body)>16*1024*1024) {
+            $code=$errno!==0 ? -$errno : $status;
+            throw new RuntimeException("Central POST $endpoint failed (HTTP $status, curl_errno=$errno)",$code);
+        }
         $reply=json_decode($body,true,32,JSON_THROW_ON_ERROR);
         if(!is_array($reply)||($reply['protocol_version']??null)!==1)throw new RuntimeException('Invalid central reply');
         return $reply;
@@ -98,7 +107,7 @@ try {
         }
         try{
             \Cowprod\DevMcp\Project\MacAgentJobControl::track($config['state_dir'],$job['id']);
-            $heartbeat=static function(array $progress=[])use($post,$job,$revision,$advertisedVersion,$delivery):void{
+            $heartbeat=static function(array $progress=[])use($post,$job,$delivery):void{
                 if ($delivery && $job['operation']==='native') {
                     try {
                         $reply=$post('/v1/agent/job-result',['protocol_version'=>1,'queue'=>'native-heartbeat',
@@ -111,10 +120,7 @@ try {
                     if (($reply['ok']??false)!==true) throw new RuntimeException('Native job lease lost');
                     return;
                 }
-                $post('/v1/agent/ping',['protocol_version'=>1,'agent_version'=>$advertisedVersion]);
-                $reply=$post('/v1/agent/job-result',['protocol_version'=>1,'queue'=>$job['operation']==='android_build'?'mobile-heartbeat':'ios-heartbeat',
-                    'job_id'=>$job['id'],'result'=>['running'=>true]+$progress]);
-                if(($reply['ok']??false)!==true)throw new RuntimeException('Mobile build heartbeat was not acknowledged');
+                MacProjectRuntime::mobileHeartbeat($post,$job['id'],$job['operation'],$progress);
             };
             $buildStart=static function()use($post,$job):void{
                 $reply=$post('/v1/agent/job-result',['protocol_version'=>1,'queue'=>'mobile-build-start','job_id'=>$job['id'],'result'=>['starting'=>true]]);
