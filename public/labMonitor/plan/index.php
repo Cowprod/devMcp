@@ -43,9 +43,9 @@ foreach (Inventory::rows($db,'planItem') as $positionId=>$row) {
         'height'=>(float)$row['PLI_N_HEIGHT'],'rotation'=>(float)$row['PLI_N_ROTATION'],
     ];
 }
+$aLabStyles=['plan/editor.css'];
 require dirname(__DIR__).'/top.php';
 ?>
-<link rel="stylesheet" href="/lab-monitor/plan/editor.css">
 <main class="container py-4">
     <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-3">
         <h1 class="h2 mb-0">Plans physiques</h1>
