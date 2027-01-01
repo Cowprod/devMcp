@@ -380,14 +380,84 @@ final class ServerFactory
             $builder->addTool(
                 [$labMonitorTools, 'read'],
                 'lab_monitor_read',
-                description: 'Consulte la carte privée du Lab Monitor en lecture seule. Commencer par overview (sites, zones et index des équipements), puis sélectionner une section. Equipment inclut IP, services, périphériques et métriques horodatées. Relations décrit les liens déclarés et observés. Jobs et traffic séparent l’activité devMCP de la collecte HTTPS. Events et alerts donnent le journal et les alertes.',
+                description: 'Consulte la carte privée du Lab Monitor en lecture seule. Commencer par overview (sites, zones et index des équipements), puis sélectionner une section. Equipment inclut IP, services, périphériques et métriques horodatées. Relations décrit les liens déclarés et observés. Jobs et traffic séparent l’activité devMCP de la collecte HTTPS. Events et alerts donnent le journal et les alertes. Checks donne les tests ping, port et URL avec leur dernier résultat. Views liste les vues pour écrans dédiés et leur lien.',
                 annotations: new ToolAnnotations(readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false),
                 inputSchema: ['type' => 'object', 'properties' => [
-                    'section' => ['type' => 'string', 'enum' => ['overview', 'equipment', 'relations', 'jobs', 'traffic', 'events', 'alerts']],
+                    'section' => ['type' => 'string', 'enum' => ['overview', 'equipment', 'relations', 'jobs', 'traffic', 'events', 'alerts', 'checks', 'views']],
                     'equipment' => ['type' => ['string', 'null'], 'maxLength' => 180, 'description' => 'ID de la carte ou partie du nom de l’équipement. Applicable aux sections détaillées.'],
                     'offset' => ['type' => 'integer', 'minimum' => 0, 'description' => 'Reprendre à next_offset pour lire la page suivante.'],
                     'limit' => ['type' => ['integer', 'null'], 'minimum' => 1, 'maximum' => 50],
                 ], 'additionalProperties' => false],
+            );
+            $text = static fn(string $description, int $length = 255): array =>
+                ['type' => ['string', 'null'], 'maxLength' => $length, 'description' => $description];
+            $builder->addTool(
+                [$labMonitorTools, 'save'],
+                'lab_monitor_save',
+                description: 'Crée ou modifie des lieux (site), des zones, des machines à surveiller et leurs tests (check) dans le Lab Monitor, ainsi que les vues pour écrans dédiés (view). Un appel accepte jusqu’à 50 éléments, enregistrés tous ensemble ou pas du tout ; une machine et ses tests peuvent être créés dans le même appel. Une fiche du même nom est mise à jour, jamais doublée ; les champs absents ne changent pas et null vide un champ. Lire d’abord lab_monitor_read overview pour réutiliser les sites, zones et types existants. Un NAS ou serveur peut avoir plusieurs tests : ping, tcp (SMB 445, NFS 2049, SSH 22…) ou http. Les tests partent du serveur du lab : une machine distante doit lui être joignable par Internet ou par le réseau privé. Un test en échec deux fois de suite ouvre une alerte. Une vue affiche les éléments choisis et leurs alertes ; son lien, renvoyé dans url, s’ouvre sans connexion : ne le donner qu’à l’utilisateur. Ne jamais mettre de mot de passe ni de jeton dans une URL.',
+                annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
+                inputSchema: ['type' => 'object', 'properties' => ['items' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 50, 'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'kind' => ['type' => 'string', 'enum' => ['site', 'zone', 'machine', 'check', 'view']],
+                        'id' => $text('Identifiant donné par lab_monitor_read, pour modifier une fiche précise ou la déplacer.'),
+                        'name' => $text('Nom de la fiche. Facultatif pour un test, nommé d’après son type.'),
+                        'new_name' => $text('Nouveau nom, pour renommer une fiche existante.'),
+                        'site' => $text('zone, machine : nom ou id du site. Obligatoire pour créer une zone.'),
+                        'parent' => $text('zone : zone qui la contient.'),
+                        'zone' => $text('machine : nom, id ou chemin « Atelier > Bureau ».'),
+                        'type' => $text('machine : un des equipment_types de lab_monitor_read overview.'),
+                        'address' => $text('site : adresse postale.', 4000),
+                        'description' => $text('site, machine.', 4000),
+                        'brand' => $text('machine : marque.'),
+                        'model' => $text('machine : modèle.'),
+                        'serial' => $text('machine : numéro de série.'),
+                        'owner' => $text('machine : propriétaire.'),
+                        'user' => $text('machine : utilisateur.'),
+                        'disposition' => ['type' => 'string', 'enum' => ['in_service', 'stock', 'disconnected', 'planned', 'unknown'], 'description' => 'machine : situation. Les tests sont suspendus en stock, disconnected et planned.'],
+                        'machine' => $text('check : nom ou id de la machine testée.'),
+                        'check_type' => ['type' => 'string', 'enum' => ['ping', 'tcp', 'http'], 'description' => 'check : ping par défaut, tcp pour un port, http pour une URL.'],
+                        'target' => $text('check : adresse IP ou nom pour ping et tcp, URL complète pour http.'),
+                        'port' => ['type' => ['integer', 'null'], 'minimum' => 1, 'maximum' => 65535, 'description' => 'check tcp : port à tester.'],
+                        'interval' => ['type' => 'string', 'enum' => ['1m', '5m', '15m', '1h'], 'description' => 'check : fréquence, 1m par défaut.'],
+                        'expected_status' => ['type' => ['integer', 'null'], 'minimum' => 100, 'maximum' => 599, 'description' => 'check http : code exact attendu. Sinon tout code 200 à 399 convient ; les redirections ne sont pas suivies.'],
+                        'expected_text' => $text('check http : texte que la page doit contenir.'),
+                        'theme' => ['type' => 'string', 'enum' => ['dark', 'light', 'auto'], 'description' => 'view : sombre par défaut.'],
+                        'elements' => ['type' => 'array', 'maxItems' => 300, 'description' => 'view : contenu complet de la vue, dans l’ordre. Un site ou une zone inclut toutes ses machines surveillées.', 'items' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'kind' => ['type' => 'string', 'enum' => ['site', 'zone', 'machine', 'check', 'service']],
+                                'id' => $text('Identifiant donné par lab_monitor_read.'),
+                                'name' => $text('Nom exact, si id est absent.'),
+                                'site' => $text('zone : son site.'),
+                                'machine' => $text('check, service : sa machine.'),
+                            ],
+                            'required' => ['kind'],
+                            'additionalProperties' => false,
+                        ]],
+                        'verify_certificate' => ['type' => 'boolean', 'description' => 'check http : false pour accepter un certificat autosigné. Vrai par défaut.'],
+                    ],
+                    'required' => ['kind'],
+                    'additionalProperties' => false,
+                ]]], 'required' => ['items'], 'additionalProperties' => false],
+            );
+            $builder->addTool(
+                [$labMonitorTools, 'archive'],
+                'lab_monitor_archive',
+                description: 'Archive des lieux, zones, machines ou tests du Lab Monitor (suppression logique : l’historique reste). Archiver une machine archive aussi ses tests. Un site ou une zone encore utilisé est refusé, comme une machine équipée d’un agent devMCP. À n’utiliser que sur demande explicite de l’utilisateur.',
+                annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false),
+                inputSchema: ['type' => 'object', 'properties' => ['items' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 50, 'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'kind' => ['type' => 'string', 'enum' => ['site', 'zone', 'machine', 'check', 'view']],
+                        'id' => $text('Identifiant donné par lab_monitor_read.'),
+                        'name' => $text('Nom exact, si id est absent.'),
+                        'site' => $text('zone : son site.'),
+                        'machine' => $text('check : sa machine.'),
+                    ],
+                    'required' => ['kind'],
+                    'additionalProperties' => false,
+                ]]], 'required' => ['items'], 'additionalProperties' => false],
             );
         }
 
