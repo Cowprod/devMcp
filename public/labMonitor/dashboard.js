@@ -46,6 +46,7 @@ feed.onmessage = ({ data }) => {
         return col;
     });
     equipment.replaceChildren(...cards);
-    status.textContent = 'Flux connecté';
+    status.textContent = 'En direct';
+    status.classList.add('online');
 };
-feed.onerror = () => { status.textContent = 'Reconnexion au flux…'; };
+feed.onerror = () => { status.textContent = 'Reconnexion…'; status.classList.remove('online'); };

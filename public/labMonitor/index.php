@@ -22,14 +22,11 @@ $rows=Dashboard::snapshot($aLabConfig);
 $historyEquipment=History::equipment($aLabConfig);
 $historyId=is_string($_GET['equipment']??null) && strlen($_GET['equipment'])<512
     ? decrypt($_GET['equipment'],$aLabConfig['history_key']) : null;
+$sLabLive='liveStatus';
 require __DIR__.'/top.php';
 ?>
 <main class="container py-4">
-    <div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
-        <h1 class="h2 m-0">Lab Monitor</h1>
-        <a href="/lab-monitor/topology" class="btn btn-secondary"><i class="fa-solid fa-diagram-project me-2"></i>Ouvrir la carte</a>
-        <p id="liveStatus" class="m-0 align-self-center" aria-live="polite">Connexion au flux…</p>
-    </div>
+    <h1 class="h2 mb-3">Mesures</h1>
     <div class="row gx-2 gy-3" id="equipment">
         <?php foreach ($rows as $row): ?>
         <div class="col-12 col-md-6 col-xl-4"><article class="card h-100"><div class="card-body">
