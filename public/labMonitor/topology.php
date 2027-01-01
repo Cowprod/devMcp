@@ -141,11 +141,12 @@ require __DIR__.'/top.php';
                         <button type="button" class="btn btn-secondary" data-layer="relations">Relations</button>
                         <button type="button" class="btn btn-secondary" data-layer="work">Tâches</button>
                         <button type="button" class="btn btn-secondary" data-layer="traffic">Collecte HTTPS</button>
+                        <button type="button" class="btn btn-secondary" data-layer="proxy">Reverse proxy</button>
                         <button type="button" class="btn btn-secondary" data-layer="none">Masquer les flux</button>
                     </div>
                     <select class="form-select form-select-sm lab-mobile-flows" id="mapLayerCompact" aria-label="Flux affichés">
                         <option value="overview">Tous les flux</option><option value="relations">Relations</option>
-                        <option value="work">Tâches</option><option value="traffic">Collecte HTTPS</option><option value="none">Masquer les flux</option>
+                        <option value="work">Tâches</option><option value="traffic">Collecte HTTPS</option><option value="proxy">Reverse proxy</option><option value="none">Masquer les flux</option>
                     </select>
                 </div>
                 <form id="mapFilters" class="lab-controls mb-2" aria-label="Filtres d’équipements">

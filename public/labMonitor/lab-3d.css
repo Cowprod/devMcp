@@ -55,7 +55,7 @@
 .l3-sites .btn[aria-pressed=true] { background:var(--ink); border-color:var(--ink); color:var(--ground); }
 .l3-picks { display:flex; gap:.4rem; min-width:0; max-width:100%; }
 .l3-picks .btn { flex:none; display:flex; align-items:center; gap:.45rem; min-height:44px; padding:0 .8rem; border:1px solid var(--line); background:var(--surface); color:var(--ink); font-weight:600; }
-@media (max-width:759px) { .l3-picks .btn span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); } }
+@media (max-width:759px),(max-height:559px) { .l3-picks .btn span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); } }
 .l3-stage.is-moving { cursor:move; }
 .l3-picks .form-select { flex:1 1 auto; padding-left:.75rem; padding-right:2rem; background-position:right .6rem center; text-overflow:ellipsis; width:auto; min-width:0; min-height:44px; background-color:var(--surface); color:var(--ink); border-color:var(--line); }
 #l3Flows { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
@@ -69,5 +69,23 @@
 .is-new .l3-vm > * { animation:l3-drop .7s calc(var(--n) * 90ms) cubic-bezier(.2,.9,.3,1) backwards; }
 @keyframes l3-drop { from { opacity:0; translate:0 -160px; } }
 .l3-shade > .f-top { border:0; opacity:1; background:radial-gradient(closest-side,rgb(10 25 22 / .28),transparent); }
-.l3-foot summary { width:fit-content; min-height:44px; padding:.65rem .35rem; color:var(--ink); font-weight:600; cursor:pointer; pointer-events:auto; }
-@media (min-width:760px) { .l3-foot summary { display:none; } }
+.l3-tohelp { display:none; }
+/* On a phone the model fills the screen and the legend lies under it */
+@media (max-width:759px),(max-height:559px) {
+    .l3 { display:block; height:auto; min-height:100dvh; overflow:visible; }
+    .l3-stage { position:relative; inset:auto; height:calc(100svh - 3.5rem - env(safe-area-inset-top)); min-height:200px; }
+    .l3-foot { position:static; padding:.5rem max(1rem,env(safe-area-inset-right)) calc(1rem + env(safe-area-inset-bottom)) max(1rem,env(safe-area-inset-left)); pointer-events:auto; }
+    .l3-foot p { margin-bottom:.35rem; background:none; }
+    .l3-tohelp { position:absolute; z-index:2; left:max(.5rem,env(safe-area-inset-left)); top:calc(100svh - 3.5rem - env(safe-area-inset-top) - 48px); display:flex; align-items:center; gap:.4rem; min-height:44px; padding:0 .6rem; border:0; background:none; color:var(--ink); font-size:.85rem; }
+}
+/* Phone lying down: one row of buttons, the rest of the screen for the model */
+@media (max-height:559px) and (orientation:landscape) {
+    .l3-tools { top:.4rem; flex-wrap:nowrap; padding-left:max(1rem,env(safe-area-inset-left)); padding-right:max(1rem,env(safe-area-inset-right)); }
+    .l3-sites { flex:0 1 auto; min-width:0; } .l3-picks { flex:1 0 17rem; max-width:26rem; }
+    .l3-picks .form-select { flex:1 1 0; }
+}
+/* Equipment in alert: outline, and a sign beside its name */
+.is-alert { --alert:var(--warn); } .is-alert.is-critical { --alert:var(--bad); }
+.l3-box.is-alert > :is(.f-front,.f-top) { outline:3px solid var(--alert); outline-offset:-3px; }
+.l3-tile.is-alert > .f-top { color:var(--alert); }
+.l3-tag > .is-alert::before,.l3-vm.is-alert b::before { content:"\f071"; margin-right:.35em; font-family:"Font Awesome 7 Free"; font-weight:900; color:var(--alert); }

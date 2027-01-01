@@ -1,0 +1,45 @@
+/* A view on a dedicated screen: everything is sized from --size, chosen so that it all fits. */
+*,*::before,*::after { box-sizing:border-box; }
+body { margin:0; }
+.sc { --size:18px; display:flex; flex-direction:column; gap:.8em; min-height:100dvh; padding:calc(.9em + env(safe-area-inset-top)) calc(1.1em + env(safe-area-inset-right)) calc(.9em + env(safe-area-inset-bottom)) calc(1.1em + env(safe-area-inset-left)); font-size:var(--size); line-height:1.3; }
+.sc ul,.sc dl,.sc dd,.sc p,.sc h1,.sc h2 { margin:0; padding:0; list-style:none; }
+.sc-top { display:flex; flex-wrap:wrap; align-items:center; gap:.3em 1.4em; }
+.sc-top h1 { font-size:1.7em; font-weight:750; letter-spacing:-.02em; line-height:1.15; }
+.sc-top time { margin-left:auto; font-size:1.7em; font-weight:650; font-variant-numeric:tabular-nums; }
+.sc-top p { display:flex; align-items:center; gap:.45em; padding:.3em .75em; border-radius:99px; background:var(--surface); font-weight:650; }
+.sc-top p.is-ok { background:var(--good-bg); } .sc-top p.is-ok i { color:var(--good); }
+.sc-top p.is-warning { background:var(--warn-bg); } .sc-top p.is-warning i { color:var(--warn); }
+.sc-top p.is-critical { background:var(--red-bg); } .sc-top p.is-critical i { color:var(--bad); }
+.sc .sc-stale { padding:.6em .9em; border-radius:.5em; background:var(--bad); color:var(--ground); font-weight:700; }
+.sc-stale[hidden] { display:none; }
+.is-stale :is(.sc-groups,.sc-alerts,.sc-top p) { opacity:.45; }
+.sc-alerts { display:flex; flex-wrap:wrap; gap:.5em; }
+.sc-alerts:empty { display:none; }
+.sc-alerts li { display:flex; flex:1 1 22em; align-items:baseline; gap:.6em; padding:.55em .85em; border-radius:.6em; background:var(--surface); }
+.sc-alerts li.is-critical { background:var(--red-bg); } .sc-alerts li.is-critical i { color:var(--bad); }
+.sc-alerts li.is-warning { background:var(--warn-bg); } .sc-alerts li.is-warning i { color:var(--warn); }
+.sc-alerts li.is-info { color:var(--soft); }
+.sc-alerts b { flex:none; max-width:45%; overflow-wrap:anywhere; }
+.sc-groups { display:flex; flex-wrap:wrap; align-items:flex-start; gap:1em 1.4em; }
+.sc-group { flex:var(--n) 1 calc(min(var(--n),4) * 13em); min-width:min(100%,13em); }
+.sc-group h2 { margin-bottom:.45em; color:var(--soft); font-size:1em; font-weight:650; }
+.sc-tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,13em),1fr)); gap:.6em; }
+.sc-tile { min-width:0; padding:.7em .85em; border:1px solid var(--line); border-radius:.6em; background:var(--surface); }
+.sc-name { display:flex; align-items:baseline; gap:.5em; } .sc-name b { min-width:0; font-size:1.08em; overflow-wrap:anywhere; }
+.sc-state { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 .8em; color:var(--soft); font-size:.86em; } .sc-state strong { color:var(--ink); font-weight:600; }
+.is-ok .sc-name i { color:var(--good); } .is-off .sc-name i,.is-unknown .sc-name i { color:var(--soft); }
+.sc-tile.is-off,.sc-tile.is-unknown { border-color:color-mix(in srgb,var(--soft) 55%,transparent); border-style:dashed; background:none; }
+.sc-tile.is-warning { border-color:var(--warn); background:var(--warn-bg); } .is-warning .sc-name i { color:var(--warn); }
+.sc-tile.is-critical { border-color:var(--bad); background:var(--red-bg); } .is-critical .sc-name i { color:var(--bad); }
+.sc .sc-meters { display:flex; gap:.9em; margin-top:.5em; font-size:.82em; }
+.sc-meters div { flex:1 1 0; min-width:0; display:flex; flex-wrap:wrap; justify-content:space-between; }
+.sc-meters.is-many dd { flex:0 0 100%; }
+.sc-meters dt { color:var(--soft); } .sc-meters dd { font-weight:650; font-variant-numeric:tabular-nums; }
+.sc-meters i { flex:1 0 100%; height:.3em; margin-top:.2em; border-radius:.2em; background:linear-gradient(var(--accent) 0 0) 0/var(--v) 100% no-repeat color-mix(in srgb,var(--soft) 28%,transparent); }
+.sc-meters i.is-high { background-image:linear-gradient(var(--bad) 0 0); }
+.sc .sc-tests { margin-top:.5em; font-size:.86em; }
+.sc-tests li { display:flex; align-items:baseline; gap:.5em; } .sc-tests i { width:1em; text-align:center; color:var(--soft); } .sc-tests span { flex:none; max-width:60%; overflow-wrap:anywhere; }
+.sc-tests em { flex:0 1 auto; min-width:0; margin-left:auto; text-align:right; font-style:normal; font-variant-numeric:tabular-nums; }
+.sc-tests .is-ok i { color:var(--good); } .sc-tests .is-down i { color:var(--bad); } .sc-tests .is-down em { font-weight:650; }
+.sc-empty { color:var(--soft); }
+.sc-gone { max-width:36rem; margin:auto; padding:20vh 1.5rem; } .sc-gone h1 { font-size:1.6rem; }

@@ -61,6 +61,8 @@ require __DIR__.'/top.php';
                 <ol id="rvJobs" class="rv-news"></ol>
             </div>
             <div>
+                <h3 hidden>Reverse proxy</h3>
+                <div id="rvProxies"></div>
                 <h3>Qui est branché sur quoi</h3>
                 <ul id="rvWires" class="rv-wires"></ul>
                 <div id="rvRelations" class="rv-hint"></div>
