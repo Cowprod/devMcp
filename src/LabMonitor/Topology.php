@@ -7,6 +7,28 @@ use Cowprod\DevMcp\Distributed\Admin\AndroidSnapshot;
 
 final class Topology
 {
+    /** Real place of each equipment record, guests without a record, and resources given by Proxmox. */
+    public static function hosting(array $hypervisors,array $equipment): array
+    {
+        // The latest reading wins when a stopped hypervisor still remembers a VM that has moved.
+        uasort($hypervisors,static fn(array $left,array $right): int=>strcmp($right['at'],$left['at']));
+        $hostedBy=$guests=$allocated=[];
+        foreach ($hypervisors as $hypervisor=>$observation) {
+            if (!isset($equipment[$hypervisor]))
+                continue;
+            $allocated[$hypervisor]=$observation['allocated']??[];
+            foreach ($observation['guests'] as $resource=>$guest) {
+                $id=$guest['equipment']??null;
+                if ($id!==null && isset($equipment[$id]) && !isset($hostedBy[$id])) {
+                    $hostedBy[$id]=$hypervisor;
+                    $allocated[$id]=$guest['allocated']??[];
+                } else
+                    $guests[]=$guest+['hypervisor'=>$hypervisor,'resource'=>$resource,'at'=>$observation['at']];
+            }
+        }
+        return [$hostedBy,$guests,$allocated];
+    }
+
     public static function snapshot(array $config,array &$tokens=[]): array
     {
         $key=$config['history_key'];
@@ -21,9 +43,13 @@ final class Topology
         }
 
         $proxmox=[];
+        $hypervisors=[];
         foreach ($db->query('SELECT PMO_N_EQU_ID,PMO_DT_OBSERVATION,PMO_CH_STATE,PMO_CH_SAMPLE FROM T_PROXMOXOBSERVATION') as $row) {
             $at=$row['PMO_DT_OBSERVATION'];
             $values=json_decode($row['PMO_CH_SAMPLE'],true,flags:JSON_THROW_ON_ERROR);
+            if (isset($values['guests']))
+                $hypervisors[$row['PMO_N_EQU_ID']]=['at'=>$at,'guests'=>$values['guests'],'allocated'=>$values['allocated']??[]];
+            unset($values['guests'],$values['allocated']);
             $proxmox[$row['PMO_N_EQU_ID']]=['at'=>$at,'state'=>$row['PMO_CH_STATE'],'fresh'=>strtotime($at.' UTC')>=time()-35,
                 'metrics'=>array_map(static fn($value)=>['value'=>$value,'at'=>$at],$values)];
         }
@@ -65,6 +91,7 @@ final class Topology
         $adbBySerial=$android['ok']&&$android['adb_available']?array_column($android['devices'],null,'serial'):[];
         $androidAt=$android['ok']?$android['generated_at_utc']:null;
         $androidRecent=$androidAt!==null && ($androidTime=strtotime($androidAt))!==false && abs(time()-$androidTime)<180;
+        [$hostedBy,$guests,$allocated]=self::hosting($hypervisors,$equipment);
         $relations=[];
         $parents=[];
         $physical=[];
@@ -75,12 +102,29 @@ final class Topology
             if ($type===null || !isset($equipment[$from],$equipment[$to]))
                 continue;
             $kind=$type['RET_CH_KIND'];
-            if ($kind==='hosting')
+            if ($kind==='hosting') {
+                $hostingType=$type;
+                // Proxmox knows the current place of a moved VM; the declared one is only a default.
+                if (($hostedBy[$to]??$from)!==$from)
+                    continue;
                 $parents[$to]=$from;
+            }
             if ($kind==='physical')
                 $physical[min($from,$to).':'.max($from,$to)]=true;
             $relations[]=['from'=>$slug('equipment',$from),'to'=>$slug('equipment',$to),'kind'=>$kind,
                 'name'=>$type['RET_CH_NAME'],'inverse'=>$type['RET_CH_INVERSE'],'note'=>$relation['REL_CH_DESCRIPTION']];
+        }
+
+        $hosting=static fn(string $from,string $to): array=>['from'=>$from,'to'=>$to,'kind'=>'hosting',
+            'name'=>$hostingType['RET_CH_NAME']??'Héberge','inverse'=>$hostingType['RET_CH_INVERSE']??'Hébergé par','note'=>null];
+        foreach ($hostedBy as $id=>$hypervisor) {
+            if (($parents[$id]??null)===$hypervisor)
+                continue;
+            $parents[$id]=$hypervisor;
+            $relations[]=$hosting($slug('equipment',$hypervisor),$slug('equipment',$id));
+            // The record keeps its own text; only its displayed place follows the hypervisor.
+            $equipment[$id]['EQU_N_SIT_ID']=$equipment[$hypervisor]['EQU_N_SIT_ID'];
+            $equipment[$id]['EQU_N_ZON_ID']=null;
         }
 
         foreach (Inventory::rows($business,'interface') as $interface) {
@@ -156,7 +200,7 @@ final class Topology
                 'brand'=>$record['EQU_CH_BRAND_LABEL'],'model'=>$record['EQU_CH_MODEL'],'disposition'=>$record['EQU_CH_DISPOSITION'],
                 'dispositionLabel'=>Inventory::CHOICES['disposition'][$record['EQU_CH_DISPOSITION']]??null,
                 'edit'=>$tokens[$id][0],'history'=>$tokens[$id][1],'adb'=>$adb,'adbLive'=>$androidRecent && $adb!==null && $adb['state']==='device',
-                'state'=>$state,'managementIp'=>$managementIp,
+                'state'=>$state,'allocated'=>($allocated[$id]??[])?:null,'managementIp'=>$managementIp,
                 'managementUrl'=>$managementIp===null?null:'https://'.$managementIp.':8006/',
                 'networkProbe'=>$probe,'deviceReporting'=>$item['device_reporting']??false,
                 'positionRecent'=>isset($recentPositions[$id]) && ($item['device_reporting']??false),
@@ -175,6 +219,38 @@ final class Topology
                             'storage'=>$device['storage_free_gb']??null,
                         ],$adbBySerial ? array_values($adbBySerial):[])] : null,
                 ]:null,
+            ];
+        }
+
+        foreach ($guests as $guest) {
+            $hypervisor=$equipment[$guest['hypervisor']];
+            $site=$hypervisor['EQU_N_SIT_ID'];
+            $nodeId=substr(hash_hmac('sha256','lab-map:proxmox:'.$guest['hypervisor'].':'.$guest['resource'],$key),0,32);
+            $parent=$slug('equipment',$guest['hypervisor']);
+            $fresh=$proxmox[$guest['hypervisor']]['fresh'];
+            $at=$guest['at'];
+            $state=match ($fresh?$guest['state']:'unknown') {
+                'online'=>'En ligne','offline'=>'Hors ligne',default=>'Inconnu',
+            };
+            $relations[]=$hosting($parent,$nodeId);
+            $nodes[]=[
+                'id'=>$nodeId,'site'=>$slug('site',$site)??'unplaced','zone'=>null,
+                'parent'=>$parent,'label'=>$guest['name'].' ('.$guest['vmid'].')',
+                'kind'=>$guest['type']==='lxc'?'Conteneur':'Machine virtuelle',
+                'siteLabel'=>$sites[$site]['SIT_CH_NAME']??'Sans site déclaré','zoneLabel'=>null,
+                'services'=>[],'links'=>[],'owner'=>null,'user'=>null,
+                'description'=>'Détectée automatiquement sur '.$hypervisor['EQU_CH_LABEL'].', sans fiche dans l’inventaire.',
+                'brand'=>null,'model'=>null,'disposition'=>null,'dispositionLabel'=>null,
+                'edit'=>null,'history'=>null,'adb'=>null,'adbLive'=>false,
+                'state'=>$state,'allocated'=>($guest['allocated']??[])?:null,'managementIp'=>null,'managementUrl'=>null,
+                'networkProbe'=>null,'deviceReporting'=>false,'positionRecent'=>false,
+                'machine'=>[
+                    'state'=>$state,'sample'=>$guest['state']==='online'?$at:null,'received'=>null,'ping'=>null,'agent_live'=>false,
+                    'collectionTrigger'=>null,
+                    'metrics'=>array_map(static fn($value)=>['value'=>$value,'at'=>$at],$guest['metrics']),
+                    'proxmox'=>['at'=>$at,'fresh'=>$fresh,'state'=>$guest['state']],
+                    'host'=>null,'registry_os'=>null,'registry_architecture'=>null,'agent_version'=>null,'android'=>null,
+                ],
             ];
         }
 
