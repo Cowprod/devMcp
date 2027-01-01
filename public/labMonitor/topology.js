@@ -174,6 +174,19 @@
         return free?{value:100-free.value,at:free.at}:null;
     }
 
+    // Proxmox gives the assigned amounts; an agent only sees what its system can use.
+    function cpuAmount(item) {
+        const cpus=item.allocated?.cpus;
+        return cpus==null?null:number.format(cpus)+(kind(item).includes('hyperviseur')?' threads':' vCPU');
+    }
+    function memoryAmount(item) {
+        const memory=item.allocated?.memory??value(item,'memory_total');
+        return memory==null?null:gib(memory);
+    }
+    function assigned(item,amount) {
+        return amount!=null && item.allocated && !kind(item).includes('hyperviseur')?amount+' attribués':amount;
+    }
+
     function volumeReadings(item) {
         const host=item.machine?.host;
         return (host?.facts.volumes??[]).map(volume=>[
@@ -196,8 +209,8 @@
     function machineReadings(item) {
         const metrics=item.machine?.metrics??{};
         return [
-            ['CPU','microchip',metrics.cpu_percent,'cpu'],
-            ['RAM utilisée','memory',percentageReading(metrics.memory_used,metrics.memory_total),'ram'],
+            ['CPU','microchip',metrics.cpu_percent,'cpu','%',assigned(item,cpuAmount(item))],
+            ['RAM utilisée','memory',percentageReading(metrics.memory_used,metrics.memory_total),'ram','%',assigned(item,memoryAmount(item))],
             ...(volumeReadings(item).length?[]:[['Disque système','hard-drive',storageReading(metrics),'disk']]),
             ['GPU','display',metrics.gpu_percent,'purple'],
             ['Temp. max','temperature-half',metrics.temp_celsius,'red','°C'],
@@ -353,6 +366,13 @@
             field('Système',[facts.os??machine.registry_os,facts.architecture??machine.registry_architecture].filter(Boolean).join(' · '));
             const cpu=value(item,'cpu_percent'), ram=value(item,'memory_used'), total=value(item,'memory_total');
             field('CPU',[facts.cpu,cpu==null?null:number.format(cpu)+' %'].filter(Boolean).join(' · '));
+            const given=[cpuAmount(item),item.allocated?.memory==null?null:gib(item.allocated.memory)+' de RAM'].filter(Boolean).join(' · ');
+            if (kind(item).includes('hyperviseur')) {
+                const guests=data.nodes.filter(node=>node.parent===item.id&&node.allocated&&node.state==='En ligne');
+                const sum=key=>guests.reduce((total,node)=>total+(node.allocated[key]??0),0);
+                field('Capacité',given);
+                field('Attribué aux VM allumées',guests.length?number.format(sum('cpus'))+' vCPU · '+gib(sum('memory'))+' de RAM':null);
+            } else field('Ressources attribuées',given);
             field('Mémoire',total==null?null:ram==null?gib(total)+' au total':gib(ram)+' sur '+gib(total));
             const disk=value(item,'disk_total');
             field(item.deviceReporting?'Stockage interne':'Disque racine',disk==null?null:gib(value(item,'disk_free'))+' libres sur '+gib(disk));
@@ -378,8 +398,8 @@
             .map(job=>(job.project??'')+' · '+job.action+' · '+(states[job.state]??job.state)));
         const links=element('div','d-flex gap-2 flex-wrap mt-2');
         if (item.managementUrl) links.append(proxmoxLink(item,'btn btn-sm btn-dark','Ouvrir Proxmox'));
-        links.append(anchor('Modifier la fiche','/lab-monitor/inventory?section=equipment&edit='+encodeURIComponent(item.edit),'btn btn-sm btn-secondary'));
-        if (machine) links.append(anchor('Historique des mesures','/lab-monitor/?equipment='+encodeURIComponent(item.history)+'#historyTitle','btn btn-sm btn-secondary'));
+        if (item.edit) links.append(anchor('Modifier la fiche','/lab-monitor/inventory?section=equipment&edit='+encodeURIComponent(item.edit),'btn btn-sm btn-secondary'));
+        if (machine && item.history) links.append(anchor('Historique des mesures','/lab-monitor/?equipment='+encodeURIComponent(item.history)+'#historyTitle','btn btn-sm btn-secondary'));
         const related=element('div','d-flex flex-wrap gap-2 mb-2');
         for (const link of item.links) related.append(anchor(link.name,link.url,'btn btn-sm btn-dark'));
         const title=element('div','lab-equipment-heading');
@@ -436,20 +456,20 @@
             const readings=hasDeviceReadings
                 ? deviceReadings(item).map(([label,graphic,reading,tone])=>[label,graphic,reading.value,'%',tone,reading.at])
                 : [
-                    ['CPU','microchip',recent(item,'cpu_percent'),'%','cpu'],
-                    ['RAM','memory',percent(recent(item,'memory_used'),recent(item,'memory_total')),'%','ram'],
+                    ['CPU','microchip',recent(item,'cpu_percent'),'%','cpu',null,cpuAmount(item)],
+                    ['RAM','memory',percent(recent(item,'memory_used'),recent(item,'memory_total')),'%','ram',null,memoryAmount(item)],
                     ['GPU','display',gpuUsage(item),'%','purple'],
                     ['Température','temperature-half',temperature(item),'°C','disk'],
                 ];
             const descriptions=[];
-            for (const [label,graphic,reading,unit,tone,at] of readings) {
-                if (reading==null) continue;
+            for (const [label,graphic,reading,unit,tone,at,amount] of readings) {
+                if (reading==null && amount==null) continue;
                 const stale=hasDeviceReadings && staleReading(at);
                 const chip=element('span','lab-chip tone-'+tone+(stale?' lab-chip-stale':''));
-                chip.title=label+' '+number.format(reading)+' '+unit
+                chip.title=[label,reading==null?null:number.format(reading)+' '+unit,assigned(item,amount??null)].filter(Boolean).join(' · ')
                     +(hasDeviceReadings&&Number.isFinite(date(at))?' · Relevé du '+time(at):'');
                 descriptions.push(chip.title);
-                chip.append(icon(graphic),document.createTextNode(number.format(Math.round(reading))+' '+unit));
+                chip.append(icon(graphic),document.createTextNode([reading==null?null:number.format(Math.round(reading))+' '+unit,amount].filter(Boolean).join(' · ')));
                 if (stale) chip.append(icon('clock'));
                 chips.append(chip);
             }
@@ -852,18 +872,18 @@
             pick.addEventListener('click',()=>{selectItem(item.id); if(!details.hidden) details.scrollIntoView({block:'nearest'});});
             nameCell.append(pick);
             row.append(nameCell);
-            for (const [reading,tone] of [
-                [recent(item,'cpu_percent'),'cpu'],
-                [percent(recent(item,'memory_used'),recent(item,'memory_total')),'ram'],
+            for (const [reading,tone,amount] of [
+                [recent(item,'cpu_percent'),'cpu',cpuAmount(item)],
+                [percent(recent(item,'memory_used'),recent(item,'memory_total')),'ram',memoryAmount(item)],
                 [gpuUsage(item),'purple'],[usedDisk(item),'disk'],
             ]) {
                 const cell=element('td','');
-                if (reading==null) cell.textContent='—';
+                if (reading==null) cell.textContent=amount??'—';
                 else {
                     const meter=element('meter','lab-meter tone-'+tone);
                     meter.min=0;meter.max=100;meter.value=reading;
                     meter.setAttribute('aria-label',item.label+' '+{cpu:'CPU',ram:'RAM',purple:'GPU',disk:'Disque'}[tone]);
-                    cell.append(meter,element('span','',number.format(Math.round(reading))+' %'));
+                    cell.append(meter,element('span','',number.format(Math.round(reading))+' %'),...(amount?[element('small','d-block lab-muted',amount)]:[]));
                 }
                 row.append(cell);
             }
