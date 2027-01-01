@@ -38,6 +38,12 @@ final class Inventory
             'CH_NAME'=>['Nom','required'], 'N_EQU_ID'=>['Équipement','equipment',true], 'CH_PROTOCOL'=>['Protocole','short'],
             'N_PORT'=>['Port','port'],
         ]],
+        'check' => ['T_CHECK', 'CHK', 'Tests', [
+            'N_EQU_ID'=>['Équipement','equipment',true], 'CH_NAME'=>['Nom','required'], 'CH_KIND'=>['Test','checkKind'],
+            'CH_TARGET'=>['Adresse IP, nom ou URL','required'], 'N_PORT'=>['Port (test de port)','port'],
+            'CH_INTERVAL'=>['Fréquence','checkInterval'], 'CH_STATUS'=>['Code HTTP attendu (URL)','short'],
+            'CH_CONTENT'=>['Texte attendu (URL)','text'], 'CH_TLS'=>['Certificat (URL)','checkTls'],
+        ]],
         'link' => ['T_LINK', 'LNK', 'Liens', [
             'CH_NAME'=>['Nom','required'], 'N_LKT_ID'=>['Type de lien','linkType',true], 'CH_URL'=>['URL HTTP ou HTTPS','url'],
             'N_EQU_ID'=>['Équipement','equipment'], 'N_SIT_ID'=>['Site','site'], 'N_SER_ID'=>['Service','service'],
@@ -68,6 +74,9 @@ final class Inventory
     public const CHOICES = [
         'counterSource'=>['pending'=>'À renseigner', 'snmp'=>'SNMP en lecture seule', 'switch'=>'Compteurs du switch'],
         'disposition'=>['in_service'=>'En service', 'stock'=>'En stock', 'disconnected'=>'Déconnecté', 'planned'=>'Prévu', 'unknown'=>'Inconnu'],
+        'checkKind'=>['ping'=>'Ping', 'tcp'=>'Port (SMB, NFS, SSH…)', 'http'=>'URL'],
+        'checkInterval'=>['1m'=>'Toutes les minutes', '5m'=>'Toutes les 5 minutes', '15m'=>'Tous les quarts d’heure', '1h'=>'Toutes les heures'],
+        'checkTls'=>['verify'=>'Vérifier', 'ignore'=>'Accepter un certificat non reconnu'],
         'kind'=>['declared'=>'Relation déclarée', 'hosting'=>'Hébergement VM', 'physical'=>'Connexion physique',
             'virtual'=>'Liaison virtuelle', 'planned'=>'Relation prévue'],
     ];
@@ -280,7 +289,7 @@ final class Inventory
         if ($id!==null) {
             historiseTable($table,$prefix,$id,$db);
         } else {
-            if (in_array($section,['zone','relation','plan','planItem','link','service','interface'],true)) {
+            if (in_array($section,['zone','relation','plan','planItem','link','service','interface','check'],true)) {
                 // Required foreign keys prevent creating an empty row with getIdConPdo().
                 $db->exec('INSERT INTO '.$table.' ('.implode(',',array_keys($changes)).') VALUES ('.implode(',',$changes).')');
                 $id=(int)$db->lastInsertId();
@@ -317,6 +326,8 @@ final class Inventory
                 }
             }
         }
+        if ($section==='check')
+            Checks::validate($data);
         if ($section==='interface' && $data['N_EQU_ID']===$data['N_EQU_SWITCH_ID'])
             throw new InvalidArgumentException('Choisis un autre équipement pour le switch.');
         if ($section==='link' && count(array_filter([$data['N_SIT_ID'],$data['N_EQU_ID'],$data['N_SER_ID']]))!==1)

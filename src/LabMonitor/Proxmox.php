@@ -28,11 +28,11 @@ final class Proxmox
         return $addresses;
     }
 
-    public static function resources(array $host): array
+    private static function get(array $host,string $path): array
     {
         if (!filter_var($host['ip'],FILTER_VALIDATE_IP,FILTER_FLAG_IPV4) || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/D',$host['name']))
             throw new RuntimeException('Adresse Proxmox invalide');
-        $curl=curl_init('https://'.$host['name'].':8006/api2/json/cluster/resources');
+        $curl=curl_init('https://'.$host['name'].':8006/api2/json/'.$path);
         curl_setopt_array($curl,[CURLOPT_HTTPHEADER=>['Authorization: PVEAPIToken='.$host['token']],
             CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>4,
             CURLOPT_RESOLVE=>[$host['name'].':8006:'.$host['ip']],CURLOPT_CAINFO=>$host['ca'],
@@ -43,9 +43,47 @@ final class Proxmox
         if ($status!==200 || !is_string($response) || strlen($response)>2_000_000)
             throw new RuntimeException('API Proxmox indisponible (HTTP '.$status.')');
         $rows=json_decode($response,true,flags:JSON_THROW_ON_ERROR)['data']??null;
+        // Answers of the guest agent are wrapped once more.
+        $rows=$rows['result']??$rows;
         if (!is_array($rows) || !array_is_list($rows))
             throw new RuntimeException('Réponse Proxmox invalide');
-        return array_column($rows,null,'id');
+        return $rows;
+    }
+
+    public static function resources(array $host): array
+    {
+        return array_column(self::get($host,'cluster/resources'),null,'id');
+    }
+
+    /** Last successful backup and recent failures, from the finished tasks of the last eight days. */
+    public static function backups(array $tasks,int $now): array
+    {
+        $last=null;
+        $failed=[];
+        foreach ($tasks as $task) {
+            $end=$task['endtime']??null;
+            $status=(string)($task['status']??'');
+            if (!is_int($end) || $status==='')
+                continue;
+            if ($status==='OK' || str_starts_with($status,'WARNINGS'))
+                $last=max($last??0,$end);
+            elseif ($now-$end<8*86400)
+                $failed[]=['end'=>$end,'guest'=>(string)($task['id']??''),'status'=>mb_substr($status,0,120)];
+        }
+        return ['at'=>$now,'last'=>$last,'failed'=>$failed];
+    }
+
+    private static function readBackups(array $host,string $node,?array $before): ?array
+    {
+        $now=time();
+        if ($before!==null && $now-$before['at']<300)
+            return $before;
+        try {
+            return self::backups(self::get($host,'nodes/'.rawurlencode($node).'/tasks?typefilter=vzdump&limit=200&since='.($now-8*86400)),$now);
+        } catch (\Throwable $error) {
+            error_log('Lab Monitor sauvegardes '.$host['name'].' : '.$error->getMessage());
+            return $before;
+        }
     }
 
     private static function state(array $row): string
@@ -123,12 +161,54 @@ final class Proxmox
         return $assigned;
     }
 
-    private static function storedGuests(\PDO $db): array
+    /** Addresses given by the guest agent, without the local ones. */
+    public static function addresses(array $interfaces): array
     {
-        $guests=[];
-        foreach ($db->query('SELECT PMO_N_EQU_ID,PMO_CH_SAMPLE FROM T_PROXMOXOBSERVATION') as $row)
-            $guests[$row['PMO_N_EQU_ID']]=json_decode($row['PMO_CH_SAMPLE'],true,flags:JSON_THROW_ON_ERROR)['guests']??[];
+        $addresses=[];
+        foreach ($interfaces as $interface)
+            foreach ($interface['ip-addresses']??[] as $entry) {
+                $ip=$entry['ip-address']??null;
+                if (is_string($ip) && filter_var($ip,FILTER_VALIDATE_IP) && !preg_match('/^(127\.|::1$|fe80:)/i',$ip))
+                    $addresses[$ip]=$ip;
+            }
+        return array_slice(array_values($addresses),0,32);
+    }
+
+    /**
+     * Keep the known addresses of running guests and refresh the oldest one after ten minutes.
+     * One question per hypervisor and per collection: a guest whose agent is stuck cannot delay the others.
+     */
+    private static function readAddresses(array $host,string $node,array $guests,array $before): array
+    {
+        $now=time();
+        $oldest=null;
+        foreach ($guests as $resource=>$guest) {
+            if ($guest['state']!=='online')
+                continue;
+            $guests[$resource]['network']=$before[$resource]['network']??['at'=>0,'addresses'=>[]];
+            if ($now-$guests[$resource]['network']['at']>=600
+                && ($oldest===null || $guests[$resource]['network']['at']<$guests[$oldest]['network']['at']))
+                $oldest=$resource;
+        }
+        if ($oldest!==null) {
+            $lxc=$guests[$oldest]['type']==='lxc';
+            $path='nodes/'.rawurlencode($node).'/'.$oldest.($lxc?'/interfaces':'/agent/network-get-interfaces');
+            try {
+                $guests[$oldest]['network']['addresses']=self::addresses(self::get($host,$path));
+            } catch (\Throwable) {
+                // No agent in this guest, or it does not answer: keep what was known.
+            }
+            $guests[$oldest]['network']['at']=$now;
+        }
         return $guests;
+    }
+
+    private static function storedSamples(\PDO $db): array
+    {
+        $samples=[];
+        foreach ($db->query('SELECT PMO_N_EQU_ID,PMO_CH_SAMPLE FROM T_PROXMOXOBSERVATION') as $row)
+            $samples[$row['PMO_N_EQU_ID']]=json_decode($row['PMO_CH_SAMPLE'],true,flags:JSON_THROW_ON_ERROR);
+        return $samples;
     }
 
     private static function temperature(array $host): ?float
@@ -165,7 +245,8 @@ final class Proxmox
             PMO_DT_OBSERVATION=VALUES(PMO_DT_OBSERVATION),PMO_CH_STATE=VALUES(PMO_CH_STATE),PMO_CH_SAMPLE=VALUES(PMO_CH_SAMPLE),
             PMO_N_RX_COUNTER=VALUES(PMO_N_RX_COUNTER),PMO_N_TX_COUNTER=VALUES(PMO_N_TX_COUNTER)');
         $count=0;
-        $previous=self::storedGuests($db);
+        $samples=self::storedSamples($db);
+        $previous=array_map(static fn(array $sample): array=>$sample['guests']??[],$samples);
         $inventories=$declared=$read=$nodeIds=[];
         foreach ($hosts as $index=>$host) {
             foreach ($host['equipment'] as $resource=>[$id,$expectedName]) {
@@ -192,6 +273,9 @@ final class Proxmox
         foreach ($read as $index=>$resources) {
             $host=$hosts[$index];
             $guests=$inventories[$index]['guests'];
+            foreach ($host['equipment'] as $resource=>$declaredNode)
+                if (str_starts_with($resource,'node/'))
+                    $guests=self::readAddresses($host,substr($resource,5),$guests,$previous[$declaredNode[0]]??[]);
             $targets=[];
             foreach ($host['equipment'] as $resource=>[$id,$expectedName])
                 if (str_starts_with($resource,'node/'))
@@ -242,6 +326,7 @@ final class Proxmox
                 if ($row['type']==='node') {
                     $values['guests']=$guests;
                     $values['allocated']=self::allocation($row);
+                    $values['backup']=self::readBackups($host,substr($resource,5),$samples[$id]['backup']??null);
                 }
                 $db->beginTransaction();
                 try {
