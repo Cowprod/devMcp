@@ -1,0 +1,19 @@
+[Unit]
+Description=Modification de l'inventaire Lab Monitor demandée par MCP
+After=mariadb.service
+CollectMode=inactive-or-failed
+
+[Service]
+User=www-data
+Group=www-data
+ExecStart=/usr/bin/php /opt/devmcp-lab-monitor/current/bin/devmcp-lab-operator
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RuntimeMaxSec=25s

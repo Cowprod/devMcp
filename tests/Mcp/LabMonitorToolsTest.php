@@ -49,4 +49,21 @@ final class LabMonitorToolsTest extends TestCase
         }
         self::assertFalse((new LabMonitorTools($path))->read()['ok']);
     }
+
+    public function testChangesGoThroughThePrivateSocket(): void
+    {
+        $path = sys_get_temp_dir() . '/devmcp-operator-' . bin2hex(random_bytes(4)) . '.sock';
+        self::assertFalse((new LabMonitorTools('/absent', $path))->save([['kind' => 'site', 'name' => 'Lyon']])['ok']);
+        $script = '$s=stream_socket_server("unix://".$argv[1]); $c=stream_socket_accept($s,5); $l=fgets($c); fwrite($c,json_encode(["ok"=>true,"seen"=>json_decode($l,true)])."\n");';
+        $process = proc_open([PHP_BINARY, '-r', $script, $path], [], $pipes);
+        try {
+            for ($try = 0; $try < 100 && !file_exists($path); $try++)
+                usleep(20000);
+            $answer = (new LabMonitorTools('/absent', $path))->archive([['kind' => 'site', 'name' => 'Évry']]);
+            self::assertSame(['action' => 'archive', 'items' => [['kind' => 'site', 'name' => 'Évry']]], $answer['seen']);
+        } finally {
+            proc_close($process);
+            @unlink($path);
+        }
+    }
 }

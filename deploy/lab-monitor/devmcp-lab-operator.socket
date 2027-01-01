@@ -1,0 +1,13 @@
+[Unit]
+Description=Modifications de l'inventaire Lab Monitor demandées par MCP
+
+[Socket]
+ListenStream=/run/devmcp-lab-operator.sock
+SocketGroup=devmcp
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

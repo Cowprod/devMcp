@@ -80,7 +80,7 @@ $aZoneTree=Inventory::zoneTree($aZones);
 $aTypes=Inventory::rows($oConn,'equipmentType');
 $aRelations=Inventory::rows($oConn,'relationType');
 $nInterfaceEquipment=null;
-if ($bEdit && $sSection==='interface' && $nId===null && isset($_GET['equipment'])) {
+if ($bEdit && in_array($sSection,['interface','check'],true) && $nId===null && isset($_GET['equipment'])) {
     try {
         $nInterfaceEquipment=Inventory::id($_GET['equipment'],'equipment',$sKey);
     } catch (InvalidArgumentException) {}
@@ -148,7 +148,7 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
                         if ($nId===null && isset($aModalDefaults[$sPrefix.'_'.$sField]))
                             $value=$aModalDefaults[$sPrefix.'_'.$sField];
                         $sFieldId=$bModal?'modal-'.$sField:$sField;
-                        if ($sSection==='interface' && $sField==='N_EQU_ID' && $nInterfaceEquipment!==null) $value=$nInterfaceEquipment; ?>
+                        if (in_array($sSection,['interface','check'],true) && $sField==='N_EQU_ID' && $nInterfaceEquipment!==null) $value=$nInterfaceEquipment; ?>
                         <div class="input-group mb-2">
                             <label class="input-group-text w-25 text-wrap text-start" for="<?= h($sFieldId) ?>"><?= h($sLabel) ?></label>
                             <?php if ($sMode==='port' || $sMode==='geometry'): ?>
@@ -189,7 +189,8 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
                     <p class="small mb-0" role="status"></p>
                 </form>
                 <?php if (!$bModal && $nId!==null && $sSection==='equipment'): ?>
-                    <p class="mt-2 mb-0"><a href="/lab-monitor/inventory?section=interface&amp;edit=&amp;equipment=<?= h(Inventory::token($nId,'equipment',$sKey)) ?>">Ajouter une interface réseau</a></p>
+                    <p class="mt-2 mb-0"><a href="/lab-monitor/inventory?section=interface&amp;edit=&amp;equipment=<?= h(Inventory::token($nId,'equipment',$sKey)) ?>">Ajouter une interface réseau</a>
+                        · <a href="/lab-monitor/inventory?section=check&amp;edit=&amp;equipment=<?= h(Inventory::token($nId,'equipment',$sKey)) ?>">Ajouter un test</a></p>
                 <?php endif; ?>
             </div>
             <div class="card-footer text-center">
@@ -262,6 +263,7 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
         <h2 class="h5 mb-0"><?= h($sTitle) ?></h2>
         <a class="btn btn-sm btn-success" data-lab-modal-nav href="<?= h($sBase) ?>&amp;edit="><i class="fa-solid fa-plus me-2"></i>Ajouter</a>
     </div>
+    <?php if ($sSection==='check'): ?><p class="small">Une alerte s’ouvre après deux échecs de suite. Les tests partent du serveur du lab.</p><?php endif; ?>
     <?php if ($sSection==='zone'): ?>
         <div id="<?= h($sZoneListId) ?>"><?php require __DIR__.'/zoneList.php'; ?></div>
     <?php else: ?>
@@ -269,7 +271,8 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
         <table class="table table-sm align-middle">
             <thead><tr><th>Action</th><th><?= $sSection==='relation'?'Relation':'Nom' ?></th>
             <?php if ($sSection==='equipment'): ?><th>Localisation</th><th>Situation</th><?php endif; ?>
-            <?php if ($sSection==='interface'): ?><th>Équipement</th><th>Source du débit</th><th>Switch et port</th><?php endif; ?></tr></thead>
+            <?php if ($sSection==='interface'): ?><th>Équipement</th><th>Source du débit</th><th>Switch et port</th><?php endif; ?>
+            <?php if ($sSection==='check'): ?><th>Équipement</th><th>Test</th><th>Cible</th><?php endif; ?></tr></thead>
             <tbody>
                 <?php foreach ($aRows as $nRow=>$aRow): ?>
                     <tr>
@@ -285,6 +288,11 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
                             <td><?= h(Inventory::CHOICES['counterSource'][$aRow['INT_CH_COUNTERSOURCE']]??'') ?></td>
                             <td><?= h($aEquipment[$aRow['INT_N_EQU_SWITCH_ID']]['EQU_CH_LABEL']??'') ?>
                                 <?= h($aRow['INT_CH_SWITCHPORT']??'') ?></td>
+                        <?php endif; ?>
+                        <?php if ($sSection==='check'): ?>
+                            <td><?= h($aEquipment[$aRow['CHK_N_EQU_ID']]['EQU_CH_LABEL']??'—') ?></td>
+                            <td><?= h(Inventory::CHOICES['checkKind'][$aRow['CHK_CH_KIND']]??'') ?></td>
+                            <td class="text-break"><?= h($aRow['CHK_CH_TARGET'].($aRow['CHK_N_PORT']===null?'':':'.$aRow['CHK_N_PORT'])) ?></td>
                         <?php endif; ?>
                         <?php if ($sSection==='equipment'): ?>
                             <td><?= h($aSites[$aRow['EQU_N_SIT_ID']]['SIT_CH_NAME']??'Sans site') ?>

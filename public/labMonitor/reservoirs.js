@@ -2,7 +2,7 @@ $(function () {
     'use strict';
 
     const {number, whole, text, icon, ago, metric, gio, used, isHost, isGuest, isOn, iconFor, shortName, hostName, sizeOf, meters, openSheet,
-        rate, node, zoneOf, zonesIn, links, jobStates, running} = Lab;
+        rate, node, zoneOf, zonesIn, links, jobStates, running, mark} = Lab;
 
     // Kept aside for Proxmox itself when checking whether a new VM fits.
     const RESERVE = 2;
@@ -33,12 +33,8 @@ $(function () {
             ? 'La plus grande VM que vous puissiez encore ajouter ferait ' + whole.format(Math.floor(room(best))) + ' Gio, sur ' + hostName(best.item) + '.'
             : 'Plus aucun n’a de place confortable pour une nouvelle VM.';
         $('#rvSummary').text(summary);
-        $('#rvAlerts').empty().append(Lab.data.alerts.filter(alert => here(node(alert.node))).map(alert => {
-            const item = Lab.data.nodes.find(node => node.id === alert.node);
-            const left = item && /disque/i.test(alert.label) && metric(item, 'disk_free') != null ? ' (' + gio(metric(item, 'disk_free')) + ' libres)' : '';
-            return $('<button type="button" class="rv-alert">').append(icon('triangle-exclamation'), text('span', '', (item ? item.label + ' : ' : '') + alert.label.charAt(0).toLowerCase() + alert.label.slice(1) + left))
-                .on('click', () => item && openSheet(item.id));
-        }));
+        $('#rvAlerts').empty().append(Lab.data.alerts.filter(alert => here(node(alert.node))).map(alert =>
+            LabAlerts.row(alert, node(alert.node)?.label ?? 'Équipement', () => node(alert.node) && openSheet(alert.node))));
     }
 
     // --- Tanks: one unit of height is the same amount everywhere
@@ -49,7 +45,7 @@ $(function () {
         const button = $('<button type="button" class="rv-slab">').attr('data-id', item.id).css({'--size':size, '--used':fill ?? 0})
             .attr('aria-label', item.label + ', ' + amount(size) + ' attribués' + (label ? ', ' + label + ' utilisés' : ''))
             .attr('title', item.label + ' · ' + amount(size) + ' attribués' + (label ? ' · ' + label + ' utilisés' : ''))
-            .append($('<span>').append(text('b', '', shortName(item)), text('em', 'fst-normal', label)));
+            .append($('<span>').append(text('b', '', shortName(item)).prepend(mark(item)), text('em', 'fst-normal', label)));
         if (size * (lens === 'memory' ? 13 : 24) >= 46) button.append($('<span class="rv-more">').append(text('b', '', amount(size))));
         return button.on('click', () => openSheet(item.id));
     }
@@ -66,7 +62,7 @@ $(function () {
         else if (!host.on) vessel.append(text('div', 'rv-free', 'éteint'));
         else if (cap) vessel.append($('<div class="rv-free">').append(left * (memory ? 13 : 24) >= 36
             ? [text('strong', '', memory ? number.format(left) + ' Gio' : whole.format(left)), text('span', '', memory ? 'libres' : 'threads libres')] : []));
-        const foot = $('<div class="rv-foot">').append($('<button type="button" class="rv-name">').attr('data-id', host.item.id).text(hostName(host.item)).on('click', () => openSheet(host.item.id)));
+        const foot = $('<div class="rv-foot">').append($('<button type="button" class="rv-name">').attr('data-id', host.item.id).append(mark(host.item), document.createTextNode(hostName(host.item))).on('click', () => openSheet(host.item.id)));
         if (!host.on) foot.append(text('small', '', 'Éteint ou injoignable. Dernier relevé ' + ago(host.item.machine?.proxmox?.at) + '.'));
         else if (trying) foot.append($('<small class="rv-verdict">').addClass(fits ? 'rv-yes' : 'rv-no').append(icon(fits ? 'check' : 'xmark'),
             document.createTextNode(fits ? ' Ça rentre' : ' Il manque ' + number.format(sim.size - room(host)) + ' Gio')));
@@ -101,11 +97,11 @@ $(function () {
     function isFollowed(item) { return !isHost(item) && !isGuest(item) && item.machine && meters(item).length; }
     function renderMachines() {
         $('#rvMachines').empty().append(Lab.data.nodes.filter(item => here(item) && isFollowed(item)).map(item => $('<button type="button" class="rv-machine">').append(
-            $('<strong>').append(iconFor(item), document.createTextNode(item.label)), meters(item),
+            $('<strong>').append(iconFor(item), document.createTextNode(item.label), mark(item)), meters(item),
             isOn(item) ? null : text('small', 'd-block mt-2', item.state + ', dernier relevé ' + ago(item.machine.sample))).on('click', () => openSheet(item.id))));
     }
     function thing(item) {
-        return $('<button type="button" class="rv-thing">').append(iconFor(item), document.createTextNode(item.label),
+        return $('<button type="button" class="rv-thing">').append(iconFor(item), document.createTextNode(item.label), mark(item),
             isOn(item) ? icon('circle').addClass('is-good').removeAttr('aria-hidden').attr({role:'img', 'aria-label':'en ligne'}) : null).on('click', () => openSheet(item.id));
     }
     function things(members, key, open) {
@@ -174,6 +170,9 @@ $(function () {
             const key = node(edge.from)?.label + ' · ' + edge.name;
             said.set(key, [...(said.get(key) ?? []), node(edge.to)?.label]);
         }
+        const published = links('proxy').filter(edge => here(node(edge.from)) || here(node(edge.to)));
+        $('#rvProxies').empty().append(published.map(edge => text('p', 'rv-proxy', node(edge.from)?.label + ' → ' + node(edge.to)?.label + ' : ' + edge.note)));
+        $('#rvProxies').prev('h3').prop('hidden', !published.length);
         $('#rvRelations').empty().append([...said].map(([key, ends]) => text('p', '', key + ' : ' + ends.join(', '))));
 
         const jobs = [...Lab.data.jobs].filter(job => !site || here(node(job.node))).sort((left, right) => running.has(right.state) - running.has(left.state)).slice(0, 6);

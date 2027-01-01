@@ -1,0 +1,17 @@
+.vw-main { max-width:960px; }
+.vw-list { margin:0; padding:0; list-style:none; }
+.vw-list > li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem 1.5rem; padding:1rem 0; border-top:1px solid var(--line); }
+.vw-list > li > div:first-child { min-width:0; flex:1 1 18rem; }
+.vw-empty { padding:2rem 0; color:var(--soft); }
+.vw-main code { color:var(--soft); }
+.vw-main .form-control,.vw-main .form-select { min-height:44px; background-color:var(--surface); color:var(--ink); border-color:var(--line); }
+#viewSearch { flex:1 1 12rem; max-width:20rem; }
+.vw-tree,.vw-tree ul { margin:0; padding:0; list-style:none; }
+.vw-tree ul { padding-left:1.6rem; }
+.vw-tree > li { padding:.5rem 0; border-top:1px solid var(--line); }
+.vw-tree .form-check { display:flex; align-items:center; gap:.6rem; min-height:36px; margin:0; padding:0; }
+.vw-tree .form-check-input { flex:none; float:none; width:1.2rem; height:1.2rem; margin:0; }
+.vw-tree .form-check-label { flex:1; padding:.35rem 0; cursor:pointer; }
+.vw-tree .form-check-input:disabled ~ .form-check-label { opacity:.65; }
+.vw-save { position:sticky; bottom:0; display:flex; align-items:center; justify-content:flex-end; gap:.5rem; padding:.75rem 0 calc(.75rem + env(safe-area-inset-bottom)); background:var(--ground); border-top:1px solid var(--line); }
+#viewStatus { margin-right:auto; } #viewStatus.is-bad { color:var(--bad); }

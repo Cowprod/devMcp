@@ -21,12 +21,12 @@ require __DIR__.'/top.php';
         </div>
     </div>
     <div id="l3Stage" class="l3-stage" tabindex="0" role="group" aria-label="Maquette du lab. Flèches pour tourner, plus et moins pour zoomer."><div id="l3World" class="l3-world"></div><canvas id="l3Flows" aria-hidden="true"></canvas></div>
-    <details id="l3Help" class="l3-foot">
-        <summary>Légende</summary>
+    <button id="l3ToHelp" type="button" class="btn l3-tohelp"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>Légende</button>
+    <div id="l3Help" class="l3-foot">
         <p><span><i class="rv-key used"></i>RAM utilisée</span><span><i class="rv-key"></i>RAM attribuée</span><span>Hauteur : RAM. Profondeur : vCPU.</span><span>En pointillés au pied d’un PVE : VM arrêtée ou non suivie.</span></p>
         <p id="l3Legend"></p>
         <p>Glissez pour tourner, ou pour déplacer une fois zoomé. À deux doigts, zoomez et déplacez. Touchez un bloc ou une zone.</p>
-    </details>
+    </div>
 </main>
 <dialog id="rvSheet" class="rv-sheet" aria-labelledby="rvSheetTitle"><div id="rvSheetBody"></div></dialog>
 <script src="/lab-monitor/assets/js/jquery-3.7.1.min.js"></script>

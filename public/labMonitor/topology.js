@@ -19,7 +19,7 @@
         hosting:['--soft','Hébergement VM',[]], physical:['--physical','Connexion physique',[]],
         virtual:['--accent','Liaison virtuelle',[4,4]], declared:['--soft','Relation déclarée',[2,5]],
         observed:['--observed','Appareil observé par ADB',[3,3]], traffic:['--traffic','Collecte HTTPS',[5,5]],
-        work:['--work','Tâche distribuée par devMCP',[10,7]],
+        work:['--work','Tâche distribuée par devMCP',[10,7]], proxy:['--proxy','Reverse proxy',[9,3]],
     };
     const defaultPrefs = {sites:true,details:true,activity:true,telemetry:true,alerts:true,health:true,machines:true,storage:true,order:'sites-first',density:'normal',
         vm:true,peripherals:true,networks:true,metrics:true,offline:true,unmonitored:true,layer:'overview',zoom:100};
@@ -85,6 +85,7 @@
         return item.adbLive?'Connecté ADB':item.state==='Non supervisé'&&item.disposition!=='in_service'?
             (item.dispositionLabel??item.state):item.state;
     }
+    function testsOf(item) { return (data.checks??[]).filter(test=>test.node===item.id); }
     function kind(item) { return item.kind.toLowerCase(); }
     function ip(item) {
         if (item.managementIp) return {address:item.managementIp};
@@ -133,6 +134,15 @@
         if (!details.hidden && compactScreen.matches)
             details.scrollIntoView({block:'nearest'});
     }
+
+    function reveal(id) {
+        if (!elements.has(id)) return false;
+        selectItem(id);
+        elements.get(id).scrollIntoView({block:'center',inline:'center'});
+        elements.get(id).focus({preventScroll:true});
+        return true;
+    }
+    document.addEventListener('lab:show',event=>{ if (reveal(event.detail)) event.preventDefault(); });
 
     function applyPrefs() {
         const page=area.closest('.lab-topology');
@@ -390,10 +400,11 @@
                 ...(machine.android?.devices??[]).map(device=>'ADB · '+device.name+' · '+device.state),
             ]);
         }
+        const served=rel=>rel.kind==='proxy'?' : '+rel.note:'';
         const relationships=data.relations.filter(rel=>rel.from===item.id||rel.to===item.id);
         field('Relations',relationships.map(rel=>rel.from===item.id?
-            rel.name+' → '+labelFor(rel.to):(rel.inverse??rel.name)+' ← '+labelFor(rel.from)));
-        field('Alertes actives',data.alerts.filter(alert=>alert.node===item.id).map(alert=>alert.label));
+            rel.name+' → '+labelFor(rel.to)+served(rel):(rel.inverse??rel.name)+' ← '+labelFor(rel.from)+served(rel)));
+        field('Alertes actives',LabAlerts.on(data.alerts,item.id).map(LabAlerts.describe));
         field('Tâches en cours',data.jobs.filter(job=>job.node===item.id&&active.has(job.state))
             .map(job=>(job.project??'')+' · '+job.action+' · '+(states[job.state]??job.state)));
         const links=element('div','d-flex gap-2 flex-wrap mt-2');
@@ -430,8 +441,16 @@
             volumeMeters.classList.add('lab-volume-gauges');
             volumeMeters.prepend(element('h3','h6 lab-volume-heading','Volumes de stockage'));
         }
+        const tests=testsOf(item);
+        const testList=tests.length?element('ul','lab-tests'):null;
+        for (const test of tests) {
+            const row=element('li','is-'+test.status), words=element('span','');
+            words.append(element('strong','',test.name),element('small','d-block lab-muted',LabAlerts.check(test)));
+            row.append(icon({ok:'circle-check',down:'circle-xmark',failing:'rotate',paused:'pause'}[test.status]??'hourglass-half'),words);
+            testList.append(row);
+        }
         const currentJob=currentJobPanel(runningJobs(item.id));
-        details.replaceChildren(title,...[currentJob,meters,volumeMeters].filter(Boolean),technical,links);
+        details.replaceChildren(title,...[currentJob,testList,meters,volumeMeters].filter(Boolean),technical,links);
         if (restoreCloseFocus) close.focus({preventScroll:true});
     }
 
@@ -477,6 +496,15 @@
                 button.append(chips);
                 if (hasDeviceReadings) button.setAttribute('aria-description',descriptions.join(' · '));
             }
+        }
+        const mark=LabAlerts.mark(data.alerts,item.id);
+        if (mark) {
+            title.insertBefore(mark,dot);
+            const level=LabAlerts.level(data.alerts,item.id);
+            button.classList.toggle('is-alert',level!=='info');
+            button.classList.toggle('is-critical',level==='critical');
+            button.classList.toggle('is-absent',level==='info');
+            button.setAttribute('aria-label',button.getAttribute('aria-label')+' · '+mark.getAttribute('aria-label'));
         }
         const jobs=runningJobs(item.id);
         if (jobs.length) {
@@ -657,7 +685,8 @@
             from:link.node,to:data.centre,kind:'traffic',animated:Date.now()-date(link.last)<120000,
         }));
         mapLinks=[
-            ...(['overview','relations'].includes(layer)?data.relations.filter(edge=>edge.kind!=='planned'):[]),
+            ...(['overview','relations'].includes(layer)?data.relations.filter(edge=>!['planned','proxy'].includes(edge.kind)):[]),
+            ...(['overview','proxy'].includes(layer)?data.relations.filter(edge=>edge.kind==='proxy'):[]),
             ...(['overview','traffic'].includes(layer)?traffic:[]),
             ...(['overview','work'].includes(layer)?work.values():[]),
         ].filter(visible);
@@ -758,7 +787,7 @@
             ['cube','VM / conteneurs',items.filter(item=>/virtuelle|conteneur/.test(kind(item))).length,'ram'],
             ['mobile-screen-button','Android ADB',site?items.filter(item=>item.adbLive).length:
                 adb?.fresh?adb.devices.filter(item=>item.state==='device').length:'—','teal'],
-            ['triangle-exclamation','Alertes',data.alerts.filter(alert=>!site||ids.has(alert.node)).length,'red'],
+            ['triangle-exclamation','Alertes',LabAlerts.counted(data.alerts).filter(alert=>!site||ids.has(alert.node)).length,'red'],
             ['bolt','Tâches actives',data.jobs.filter(job=>active.has(job.state)&&(!site||ids.has(job.node))).length,'disk'],
         ];
         byId('mapSummary').replaceChildren(...tiles.map(([graphic,label,count,tone])=>{
@@ -938,14 +967,16 @@
         const list=element('div','lab-storage-list');
         const devices=devicesForSite().filter(item=>kind(item)==='nas');
         for (const item of devices) {
-            const probe=item.networkProbe;
+            const probe=item.networkProbe, tests=testsOf(item);
             const entry=element('button','lab-storage-row');
             entry.type='button';
             entry.addEventListener('click',()=>selectItem(item.id));
             const text=element('span','');
             text.append(element('strong','d-block',item.label),
-                element('small','lab-muted',probe?.fresh?[status(item),probe.ips[0]].filter(Boolean).join(' · '):'Réseau non supervisé'));
-            const dot=element('span','lab-health-dot '+(probe?.fresh?(probe.reachable?'is-online':'is-offline'):''));
+                element('small','lab-muted',probe?.fresh?[status(item),probe.ips[0]].filter(Boolean).join(' · '):
+                    tests.length?status(item)+' · '+tests.map(test=>test.name).join(', '):'Réseau non supervisé'));
+            const dot=element('span','lab-health-dot '+(probe?.fresh?(probe.reachable?'is-online':'is-offline'):
+                tests.length?({'En ligne':'is-online','Hors ligne':'is-offline'}[item.state]??''):''));
             entry.append(dot,text);
             list.append(entry);
         }
@@ -956,12 +987,9 @@
         const panel=byId('mapAlerts');
         panel.replaceChildren(heading('Alertes','triangle-exclamation'));
         for (const alert of data.alerts) {
-            const entry=element('p','small mb-2');
-            entry.append(element('strong','',labelFor(alert.node)??'Équipement'),element('span','d-block',
-                alert.label+(alert.value==null?'':' · '+number.format(alert.value)+' '+alert.unit)));
-            panel.append(entry);
+            panel.append(LabAlerts.row(alert,labelFor(alert.node)??'Équipement',()=>reveal(alert.node)));
         }
-        if (!data.alerts.length) {
+        if (!LabAlerts.counted(data.alerts).length) {
             const empty=element('p','lab-alert-ok mb-0');
             empty.append(icon('circle-check'),document.createTextNode('Aucune alerte active'));
             panel.append(empty);

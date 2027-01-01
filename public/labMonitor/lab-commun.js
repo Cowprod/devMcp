@@ -33,6 +33,7 @@ window.Lab = (function () {
     function isGuest(item) { return /virtuelle|conteneur/i.test(item.kind); }
     function isOn(item) { return item.state === 'En ligne' || item.adbLive || (item.networkProbe?.fresh && item.networkProbe.reachable); }
     function iconFor(item) { return icon(icons[item.kind.toLowerCase()] ?? 'microchip'); }
+    function mark(item) { return LabAlerts.mark(Lab.data.alerts, item.id); }
     function shortName(item) { return item.label.replace(/ \(\d+\)$/, ''); }
     function hostName(item) { return item.label.split(' / ').pop(); }
     function sizeOf(item, key) {
@@ -75,8 +76,8 @@ window.Lab = (function () {
     const active = new Set(['queued', 'preparing', 'leased', 'claimed', 'running']);
     const jobStates = {queued:'en file', preparing:'en préparation', leased:'réservée', claimed:'prise en charge', running:'en cours', succeeded:'réussie',
         failed:'échec', cancelled:'annulée', expired:'expirée', timed_out:'délai dépassé', uncertain:'indéterminée'};
-    const layers = {overview:'Tous les flux', relations:'Relations', work:'Tâches', traffic:'Collecte HTTPS', none:'Masquer les flux'};
-    const linkKinds = {physical:'Connexion physique', virtual:'Liaison virtuelle', declared:'Relation déclarée', observed:'Appareil observé par ADB', traffic:'Collecte HTTPS', work:'Tâche en cours'};
+    const layers = {overview:'Tous les flux', relations:'Relations', work:'Tâches', traffic:'Collecte HTTPS', proxy:'Reverse proxy', none:'Masquer les flux'};
+    const linkKinds = {physical:'Connexion physique', virtual:'Liaison virtuelle', declared:'Relation déclarée', observed:'Appareil observé par ADB', traffic:'Collecte HTTPS', work:'Tâche en cours', proxy:'Reverse proxy'};
     function node(id) { return Lab.data.nodes.find(item => item.id === id); }
     function zoneOf(item) {
         const parent = item.zone ? null : node(item.parent);
@@ -85,7 +86,8 @@ window.Lab = (function () {
     function zonesIn(site, parent = null) { return Lab.data.zones.filter(zone => zone.site === site && (zone.parent ?? null) === parent); }
     function links(layer = 'overview') {
         const found = [], tasks = new Map(), shows = kind => layer === 'overview' || layer === kind;
-        if (shows('relations')) found.push(...Lab.data.relations.filter(edge => edge.kind !== 'planned' && edge.kind !== 'hosting'));
+        if (shows('relations')) found.push(...Lab.data.relations.filter(edge => !['planned', 'hosting', 'proxy'].includes(edge.kind)));
+        if (shows('proxy')) found.push(...Lab.data.relations.filter(edge => edge.kind === 'proxy'));
         if (shows('traffic')) found.push(...Lab.data.traffic.filter(link => link.bytes > 0 && link.node).map(link => ({from:link.node, to:Lab.data.centre, kind:'traffic', bytes:link.bytes, last:link.last, animated:Date.now() - date(link.last) < 120000})));
         if (shows('work')) {
             for (const job of Lab.data.jobs) if (running.has(job.state) && job.node) tasks.set(job.origin + job.node, {from:job.origin, to:job.node, kind:'work', animated:true});
@@ -115,6 +117,7 @@ window.Lab = (function () {
         field('Système', facts.os);
         field('Carte graphique', (facts.gpus ?? []).map(gpu => gpu.name).join(', '));
         field('Adresse', item.managementIp ?? [...new Set([...(facts.addresses ?? []).filter(row => row.address.includes('.') && row.interface !== 'lo' && !row.address.startsWith('127.')).map(row => row.address), ...(item.networkProbe?.ips ?? [])])].join(', '));
+        for (const test of (Lab.data.checks ?? []).filter(test => test.node === item.id)) field('Test ' + test.name, LabAlerts.check(test));
         field('Sur', parent?.label);
         field('Lieu', [item.zoneLabel, item.siteLabel].filter(Boolean).join(', '));
         field('Modèle', [item.brand, item.model].filter(Boolean).join(' '));
@@ -133,7 +136,8 @@ window.Lab = (function () {
         for (const entry of item.links) link(entry.name, entry.url);
         if (item.edit) link('Modifier la fiche', '/lab-monitor/inventory?section=equipment&edit=' + encodeURIComponent(item.edit));
         $('#rvSheetBody').empty().append($('<header>').append($('<div>').append($('<h2 id="rvSheetTitle">').text(item.label), text('p', '', item.kind + ' · ' + (isOn(item) ? 'En ligne' : item.state))),
-            $('<button type="button" class="btn lab-icon" aria-label="Fermer">').append(icon('xmark')).on('click', () => $('#rvSheet')[0].close())), meters(item), fields, actions);
+            $('<button type="button" class="btn lab-icon" aria-label="Fermer">').append(icon('xmark')).on('click', () => $('#rvSheet')[0].close())),
+            LabAlerts.on(Lab.data.alerts, item.id).map(alert => $('<p class="rv-warn">').toggleClass('is-critical', alert.severity === 'critical').toggleClass('is-info', alert.severity === 'info').append(icon(alert.severity === 'info' ? 'power-off' : 'triangle-exclamation'), document.createTextNode(LabAlerts.describe(alert)))), meters(item), fields, actions);
     }
     function openSheet(id) { opened = id; renderSheet(); if (!$('#rvSheet')[0].open) $('#rvSheet')[0].showModal(); }
 
@@ -149,14 +153,18 @@ window.Lab = (function () {
         $('#rvLive').toggleClass('online', fresh).text(!lastMessage ? 'Connexion…' : fresh ? 'En direct' : 'Connexion perdue, nouvel essai…');
     }
 
+    // Address of an alert opened from another page: /lab-monitor/reservoirs#equipment
+    let asked = location.hash.slice(1) || null;
+    document.addEventListener('lab:show', event => { if (Lab.data && node(event.detail)) { event.preventDefault(); openSheet(event.detail); } });
+
     Lab.start = function (render) {
         const stream = new EventSource('/lab-monitor/topology/stream');
-        stream.onmessage = event => { Lab.data = JSON.parse(event.data); lastMessage = Date.now(); render(); refreshSheet(); live(); };
+        stream.onmessage = event => { Lab.data = JSON.parse(event.data); lastMessage = Date.now(); render(); refreshSheet(); live(); if (asked) { const id = asked; asked = null; if (node(id)) openSheet(id); } };
         setInterval(live, 3000);
     };
 
     $('#rvSheet').on('click', function (event) { if (event.target === this) this.close(); }).on('close', () => { opened = null; });
 
-    return Object.assign(Lab, {number, whole, text, icon, ago, metric, gio, used, isHost, isGuest, isOn, iconFor, shortName, hostName, sizeOf, hosts, meters, openSheet,
+    return Object.assign(Lab, {number, whole, text, icon, ago, metric, gio, used, isHost, isGuest, isOn, iconFor, mark, shortName, hostName, sizeOf, hosts, meters, openSheet,
         rate, network, node, zoneOf, zonesIn, links, layers, linkKinds, jobStates, running, active});
 })();

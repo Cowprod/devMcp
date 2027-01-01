@@ -124,6 +124,8 @@
 .lab-node-proxmox { color:var(--soft); }
 .lab-node-proxmox:hover,.lab-node-proxmox:focus-visible { color:var(--accent); background:var(--tint); }
 .lab-node-icon { color:var(--soft); }
+.lab-node.is-absent { border-style:dashed; border-color:var(--soft); }
+.lab-node.is-alert:not([aria-pressed=true]) { border-color:var(--warn); }.lab-node.is-alert.is-critical:not([aria-pressed=true]) { border-color:var(--bad); }
 .lab-dot { width:7px; height:7px; border-radius:50%; background:var(--soft); flex-shrink:0; }
 .lab-dot.live { background:var(--good); }.lab-dot.offline { background:var(--bad); }
 .lab-node-ip { display:block; color:var(--muted); font-size:.65rem; font-family:var(--bs-font-monospace); margin-left:1.05rem; }
@@ -223,3 +225,9 @@
 
 .lab-volume-heading { grid-column:1 / -1; margin:0; }
 .lab-volume-gauges .lab-gauge-label { overflow-wrap:anywhere; min-width:0; max-width:100%; }
+.lab-tests { margin:.75rem 0; padding:0; list-style:none; }
+.lab-tests li { display:flex; align-items:baseline; gap:.5rem; padding:.3rem 0; }
+.lab-tests li > span { min-width:0; overflow-wrap:anywhere; }
+.lab-tests i { color:var(--soft); }
+.lab-tests .is-ok i { color:var(--good); }
+.lab-tests .is-down i { color:var(--bad); }

@@ -96,7 +96,7 @@ try {
     $labDirectory = dirname(__DIR__).'/database/lab-monitor/';
     if (is_dir($labDirectory)) {
         foreach (['001_inventory','006_operational_inventory','009_interface_counters','010_brands',
-            '011_device_enrollment','015_device_enrollment_creation_trace','017_distributed_structure'] as $migration) {
+            '011_device_enrollment','015_device_enrollment_creation_trace','017_distributed_structure','020_check','023_view'] as $migration) {
             $ddl = file_get_contents($labDirectory.$migration.'.sql');
             if ($ddl === false)
                 throw new RuntimeException('Lab migration unavailable');

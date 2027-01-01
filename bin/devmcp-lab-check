@@ -1,0 +1,13 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+use Cowprod\DevMcp\LabMonitor\Checks;
+
+require dirname(__DIR__).'/vendor/autoload.php';
+try {
+    Checks::run(require '/etc/devmcp-admin/lab-monitor.php');
+} catch (Throwable $error) {
+    fwrite(STDERR,'Lab Monitor tests : '.$error::class.' '.$error->getMessage().PHP_EOL);
+    exit(1);
+}

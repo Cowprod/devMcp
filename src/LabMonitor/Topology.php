@@ -29,6 +29,12 @@ final class Topology
         return [$hostedBy,$guests,$allocated];
     }
 
+    /** Stable public name of a record on the map. */
+    public static function pseudonym(string $section,?int $id,string $key): ?string
+    {
+        return $id===null?null:substr(hash_hmac('sha256','lab-map:'.$section.':'.$id,$key),0,32);
+    }
+
     public static function snapshot(array $config,array &$tokens=[]): array
     {
         $key=$config['history_key'];
@@ -49,7 +55,7 @@ final class Topology
             $values=json_decode($row['PMO_CH_SAMPLE'],true,flags:JSON_THROW_ON_ERROR);
             if (isset($values['guests']))
                 $hypervisors[$row['PMO_N_EQU_ID']]=['at'=>$at,'guests'=>$values['guests'],'allocated'=>$values['allocated']??[]];
-            unset($values['guests'],$values['allocated']);
+            unset($values['guests'],$values['allocated'],$values['backup']);
             $proxmox[$row['PMO_N_EQU_ID']]=['at'=>$at,'state'=>$row['PMO_CH_STATE'],'fresh'=>strtotime($at.' UTC')>=time()-35,
                 'metrics'=>array_map(static fn($value)=>['value'=>$value,'at'=>$at],$values)];
         }
@@ -76,8 +82,7 @@ final class Topology
                     'type'=>$linkTypes[$link['LNK_N_LKT_ID']]['LKT_CH_NAME']??null];
         }
         $registry=array_column(oRs('',__DIR__.'/equipment.sql','',false,'',$business),null,'EQU_N_ID');
-        $slug=static fn(string $section,?int $id): ?string => $id===null?null:
-            substr(hash_hmac('sha256','lab-map:'.$section.':'.$id,$key),0,32);
+        $slug=static fn(string $section,?int $id): ?string => self::pseudonym($section,$id,$key);
         $mapSites=[];
         foreach ($sites as $siteId=>$site)
             $mapSites[]=['id'=>$slug('site',$siteId),'label'=>$site['SIT_CH_NAME']];
@@ -139,6 +144,22 @@ final class Topology
                 'name'=>'Connecté au réseau','inverse'=>'Connecté au réseau à','note'=>$port===null?null:'Port '.$port];
         }
 
+        $facts=array_intersect_key(array_map(static fn(array $observation): array=>$observation['facts'],$observations),$equipment);
+        $directory=Panels::directory(Panels::withGuests($facts,array_intersect_key($hypervisors,$equipment),time()),
+            array_intersect_key($managementIps,$equipment));
+        $guestNode=static fn(int $hypervisor,string $resource): string=>
+            substr(hash_hmac('sha256','lab-map:proxmox:'.$hypervisor.':'.$resource,$key),0,32);
+        $place=static function(int|string $id) use ($slug,$guestNode): string {
+            if (is_int($id))
+                return $slug('equipment',$id);
+            [$hypervisor,$resource]=explode(':',$id,2);
+            return $guestNode((int)$hypervisor,$resource);
+        };
+        foreach (Panels::proxies(Panels::read($config['panels']??Panels::PATH),$directory) as [$from,$to,$served])
+            $relations[]=['from'=>$place($from),'to'=>$place($to),'kind'=>'proxy',
+                'name'=>'Publie','inverse'=>'Publié par','note'=>implode(', ',$served)];
+
+        $checks=Checks::byEquipment($business,$db,$equipment,time());
         $nodes=[];
         $machineIds=[];
         $localId=array_search('local',array_column($equipment,'EQU_CH_LOCALKEY','EQU_N_ID'),true);
@@ -162,6 +183,8 @@ final class Topology
             }
             $last=$item['sample']??null;
             $state=$item['state']??'Non supervisé';
+            if ($state==='Non supervisé' && isset($checks[$id]))
+                $state=Checks::state($checks[$id]);
             if ($vm!==null && ($vm['fresh'] || $state==='Non supervisé')) {
                 if (!in_array($state,['Désactivé','En maintenance'],true)) {
                     $state=match ($vm['fresh']?$vm['state']:'unknown') {
@@ -202,7 +225,8 @@ final class Topology
                 'edit'=>$tokens[$id][0],'history'=>$tokens[$id][1],'adb'=>$adb,'adbLive'=>$androidRecent && $adb!==null && $adb['state']==='device',
                 'state'=>$state,'allocated'=>($allocated[$id]??[])?:null,'managementIp'=>$managementIp,
                 'managementUrl'=>$managementIp===null?null:'https://'.$managementIp.':8006/',
-                'networkProbe'=>$probe,'deviceReporting'=>$item['device_reporting']??false,
+                // Its own tests replace the fixed one of the private file.
+                'networkProbe'=>isset($checks[$id])?null:$probe,'deviceReporting'=>$item['device_reporting']??false,
                 'positionRecent'=>isset($recentPositions[$id]) && ($item['device_reporting']??false),
                 'machine'=>(($item['device_reporting']??false) || $isCentral || $record['EQU_CH_MACHINE_ID']!==null || $homeAssistant || ($host!==null && $probe===null) || $vm!==null)?[
                     'state'=>$state,'sample'=>$last,'received'=>$item['received']??null,'ping'=>$item['ping']??null,'agent_live'=>$agentFresh,
@@ -225,7 +249,7 @@ final class Topology
         foreach ($guests as $guest) {
             $hypervisor=$equipment[$guest['hypervisor']];
             $site=$hypervisor['EQU_N_SIT_ID'];
-            $nodeId=substr(hash_hmac('sha256','lab-map:proxmox:'.$guest['hypervisor'].':'.$guest['resource'],$key),0,32);
+            $nodeId=$guestNode($guest['hypervisor'],$guest['resource']);
             $parent=$slug('equipment',$guest['hypervisor']);
             $fresh=$proxmox[$guest['hypervisor']]['fresh'];
             $at=$guest['at'];
@@ -268,10 +292,15 @@ final class Topology
             unset($link['equipment_id']);
             $traffic[]=$link+['node'=>$node];
         }
+        $mapChecks=[];
+        foreach ($checks as $id=>$list)
+            foreach ($list as $check)
+                $mapChecks[]=['id'=>$slug('check',$check['check']),'node'=>$slug('equipment',$id)]+array_diff_key($check,['check'=>true]);
         $nodeFor=static fn(?int $id): ?string=>$slug('equipment',$id);
-        return ['sites'=>$mapSites,'zones'=>$mapZones,'nodes'=>$nodes,'relations'=>$relations,'centre'=>$centre,
+        return ['sites'=>$mapSites,'zones'=>$mapZones,'checks'=>$mapChecks,
+            'types'=>array_values(array_column($types,'EQT_CH_NAME')),'nodes'=>$nodes,'relations'=>$relations,'centre'=>$centre,
             'jobs'=>$jobs,'traffic'=>$traffic,'pendingDevices'=>DeviceEnrollment::pendingCount($business),
-            'events'=>Activity::snapshot($business,$db,$nodeFor),'alerts'=>AlertMonitor::snapshot($db,$nodeFor),
+            'events'=>Activity::snapshot($business,$db,$nodeFor),'alerts'=>AlertMonitor::snapshot($db,$nodeFor,AlertMonitor::hypervisors($equipment,$types)),
             'refreshed'=>gmdate('c')];
     }
 }

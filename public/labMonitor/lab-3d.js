@@ -9,7 +9,10 @@ $(function () {
     const camera = {...home, s:1, cx:0, cy:0, cz:0};
     const world = $('#l3World'), stage = $('#l3Stage'), canvas = $('#l3Flows')[0], anchors = new Map();
     const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
-    let places = [], focus = null, zone = '', layer = 'overview', hover = null, tall = false, edges = [], drag = null, signature = '', fitted = 1;
+    const large = matchMedia('(min-width:760px) and (min-height:560px)');
+    // The view opens on the last filters used on this device, or on the whole lab.
+    const saved = (() => { try { return JSON.parse(localStorage.getItem('lab-3d')) || {}; } catch { return {}; } })();
+    let places = [], sized = '', focus = saved.site || null, zone = saved.zone || '', layer = Object.hasOwn(layers, saved.layer ?? '') ? saved.layer : 'overview', hover = null, tall = false, shape = 2, edges = [], drag = null, signature = '', fitted = 1;
 
     function box(cls, size, faces = ['top', 'front', 'back', 'left', 'right']) {
         const vars = {};
@@ -37,14 +40,14 @@ $(function () {
             .sort((left, right) => !!isOn(right) - !!isOn(left) || left.kind.localeCompare(right.kind, 'fr') || left.label.localeCompare(right.label, 'fr', {numeric:true}));
         const blocks = zonesIn(site.id, entry?.id ?? null).map(child => measure(site, child, towers)).sort((left, right) => right.tower - left.tower || right.d - left.d);
         if (own.length || things.length) {
-            const columns = Math.max(1, Math.ceil(Math.sqrt(things.length * 1.8)), own.length ? Math.floor((own.length * STEP - 20) / PITCH) : 1);
+            const columns = Math.max(1, Math.ceil(Math.sqrt(things.length * Math.max(1.8, shape * .9))), own.length ? Math.floor((own.length * STEP - 20) / PITCH) : 1);
             const front = own.length ? Math.max(...own.map(host => Math.max(host.cpus * CPU, 36))) + 8 : 0;
             const deep = own.length ? front + Math.max(...own.map(host => host.parked.length)) * PARK + 26 : 0;
             blocks.unshift({own, things, columns, front, deep, tower:own.length, w:Math.max(own.length * STEP - 30, Math.min(columns, things.length) * PITCH - 14), d:deep + Math.ceil(things.length / columns) * PITCH});
         }
         const pad = entry ? 14 : 22, strip = entry ? 28 : 44;
         const area = blocks.reduce((sum, block) => sum + (block.w + 16) * (block.d + 16), 0);
-        const inner = shelve(blocks, Math.max(...blocks.map(block => block.w), Math.sqrt(area * (tall ? 1 : 2)), 0));
+        const inner = shelve(blocks, Math.max(...blocks.map(block => block.w), Math.sqrt(area * shape), 0));
         return {id:entry?.id, label:(entry ?? site).label, blocks, pad, tower:blocks.some(block => block.tower) ? 1 : 0,
             w:Math.max(inner.w + 2 * pad, (entry ?? site).label.length * (entry ? 9 : 13) + 2 * pad), d:Math.max(inner.d, 20) + pad + strip};
     }
@@ -128,6 +131,10 @@ $(function () {
         if (active) world.find('[data-id="' + active + '"]').trigger('focus');
     }
     function update() {
+        world.find('[data-id]').each(function () {
+            const level = LabAlerts.level(Lab.data.alerts, $(this).attr('data-id'));
+            $(this).toggleClass('is-alert', !!level && level !== 'info').toggleClass('is-critical', level === 'critical');
+        });
         for (const item of Lab.data.nodes.filter(isGuest)) {
             const block = world.find('.l3-vm[data-id="' + item.id + '"]'), fill = used(item);
             if (!block.length) continue;
@@ -138,14 +145,14 @@ $(function () {
     }
 
     // --- Flows: arcs drawn over the model with the same camera
-    function project(point) {
-        const a = camera.ry * Math.PI / 180, b = -camera.rx * Math.PI / 180;
-        const x = point.x - camera.cx, y = camera.cy - point.y, z = point.z - camera.cz;
+    function project(point, view = camera, width = stage.width(), height = stage.height()) {
+        const a = view.ry * Math.PI / 180, b = -view.rx * Math.PI / 180;
+        const x = point.x - view.cx, y = view.cy - point.y, z = point.z - view.cz;
         const deep = -x * Math.sin(a) + z * Math.cos(a), side = x * Math.cos(a) + z * Math.sin(a);
-        const near = DEPTH / (DEPTH - camera.s * (y * Math.sin(b) + deep * Math.cos(b)));
-        return [stage.width() / 2 + side * camera.s * near, stage.height() / 2 + (y * Math.cos(b) - deep * Math.sin(b)) * camera.s * near];
+        const near = DEPTH / (DEPTH - view.s * (y * Math.sin(b) + deep * Math.cos(b)));
+        return [width / 2 + side * view.s * near, height / 2 + (y * Math.cos(b) - deep * Math.sin(b)) * view.s * near];
     }
-    const looks = {physical:['--physical', [], .05, 10], virtual:['--soft', [6, 5], .05, 10], declared:['--soft', [2, 6], .16, 40], observed:['--physical', [3, 4], .16, 30], traffic:['--traffic', [], .24, 50], work:['--work', [], .32, 80]};
+    const looks = {physical:['--physical', [], .05, 10], virtual:['--soft', [6, 5], .05, 10], declared:['--soft', [2, 6], .16, 40], observed:['--physical', [3, 4], .16, 30], traffic:['--traffic', [], .24, 50], work:['--work', [], .32, 80], proxy:['--proxy', [9, 3], .28, 60]};
     function collect() {
         edges = links(layer).filter(edge => anchors.has(edge.from) && anchors.has(edge.to) && (!focus || shown(edge.from) || shown(edge.to)));
         const legend = [...new Set(edges.map(edge => edge.kind))].map(kind => $('<span>').append($('<i class="l3-line">').toggleClass('is-dashed', looks[kind][1].length > 0).css('--edge-color', 'var(' + looks[kind][0] + ')'), document.createTextNode(linkKinds[kind])));
@@ -201,21 +208,51 @@ $(function () {
             if (t < 1) requestAnimationFrame(step);
         })(start);
     }
+    // Everything that must stay visible: the floors, and the towers with their names.
+    function corners(sites, area) {
+        const inside = tower => !area || (tower.x >= area.x && tower.x < area.x + area.w && tower.z >= area.z && tower.z < area.z + area.d);
+        const block = ({x, z, w, d}, y) => [[x, z], [x + w, z], [x, z + d], [x + w, z + d]].map(([x, z]) => ({x, y, z}));
+        return [...(area ? [area] : sites).flatMap(part => block(part, -16)),
+            ...sites.flatMap(site => site.towers.filter(inside).flatMap(({x, z, deep, host}) => block({x, z, w:WIDE, d:deep}, host.memory * GIO + 30)))];
+    }
+    // The part of the screen left free by the buttons and the legend.
+    function room() {
+        const top = stage[0].getBoundingClientRect().top, tools = $('.l3-tools')[0].getBoundingClientRect().bottom - top, height = stage.height();
+        const low = large.matches ? $('#l3Help')[0].getBoundingClientRect().top - top - 8 : height - (tall ? 56 : 10);
+        return {left:16, right:stage.width() - 16, top:tools + 34, bottom:Math.max(low, tools + 100), width:stage.width(), height};
+    }
+    // Largest scale, and centre, for which these points fill the free part of the screen.
+    function fit(points, angles, free = room()) {
+        const view = {...angles, s:.1, cx:0, cy:0, cz:0}, a = view.ry * Math.PI / 180, b = view.rx * Math.PI / 180;
+        for (let turn = 0; turn < 14; turn++) {
+            const seen = points.map(point => project(point, view, free.width, free.height)), xs = seen.map(at => at[0]), ys = seen.map(at => at[1]);
+            const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
+            const side = ((left + right) - (free.left + free.right)) / 2 / view.s, rise = ((top + bottom) - (free.top + free.bottom)) / 2 / view.s;
+            view.cx += side * Math.cos(a); view.cz += side * Math.sin(a); view.cy -= rise / Math.cos(b);
+            view.s = Math.min(1.5, view.s * Math.min((free.right - free.left) / (right - left), (free.bottom - free.top) / (bottom - top)));
+        }
+        return view;
+    }
+    // Spread the zones in width or in depth, whichever shows the lab largest on this screen.
+    function arrange() {
+        let best = null;
+        const free = room();
+        for (const ratio of tall ? [1, .6, 1.6] : [2, 1.2, 3.2, 5]) {
+            shape = ratio;
+            const scale = fit(corners(layout()), {rx:home.rx, ry:tall ? home.ry : -18}, free).s;
+            if (!best || scale > best.scale * 1.04) best = {ratio, scale};
+        }
+        shape = best.ratio;
+    }
     function frame(smooth) {
         const open = places.filter(site => !focus || site.site === focus);
         if (!open.length) return;
         const area = zone && open[0].areas.find(area => area.id === zone), parts = area ? [area] : open;
-        const left = Math.min(...parts.map(part => part.x)), right = Math.max(...parts.map(part => part.x + part.w));
-        const back = Math.min(...parts.map(part => part.z)), front = Math.max(...parts.map(part => part.z + part.d));
-        const inside = tower => !area || (tower.x >= area.x && tower.x < area.x + area.w && tower.z >= area.z && tower.z < area.z + area.d);
-        const high = Math.max(60, ...open.flatMap(site => site.towers.filter(inside).map(tower => tower.host.memory * GIO + 80)));
         world.children().each(function () { $(this).prop('hidden', !!focus && $(this).attr('data-site') !== focus); });
-        const target = {...home, cx:(left + right) / 2, cy:high / 2, cz:(back + front) / 2};
-        if (!focus && !tall) target.ry = -18;
-        const a = target.ry * Math.PI / 180, b = target.rx * Math.PI / 180;
-        const wide = (right - left) * Math.cos(a) + (front - back) * Math.abs(Math.sin(a));
-        const upright = high * Math.cos(b) + ((right - left) * Math.abs(Math.sin(a)) + (front - back) * Math.cos(a)) * Math.sin(b);
-        fitted = target.s = Math.min(1.5, (stage.width() - 24) / wide * .94, (stage.height() - 250) / upright);
+        const points = corners(open, area), turns = tall ? [focus ? home.ry : -28] : focus ? [-28, -20, -36] : [-18, -12, -26];
+        // Among a few close points of view, keep the one that shows the model largest.
+        const target = turns.flatMap(ry => (tall ? [home.rx] : [home.rx, 22]).map(rx => fit(points, {rx, ry}))).reduce((best, view) => view.s > best.s * 1.04 ? view : best);
+        fitted = target.s;
         collect();
         drag = null;
         if (smooth && !still) glide(target); else { ++trip; Object.assign(camera, target); look(); }
@@ -251,8 +288,10 @@ $(function () {
     }
     function turn(x, y) { camera.ry += x; camera.rx = Math.min(85, Math.max(4, camera.rx + y)); look(); }
     function short(label) { return label ? label.split(' — ')[0].replace(' déclaré', '') : 'Tout'; }
+    function remember() { try { localStorage.setItem('lab-3d', JSON.stringify({site:focus, zone, layer})); } catch { /* private browsing */ } }
     function go(site, area) {
         focus = site || null; zone = area || '';
+        remember();
         renderSites();
         $('#l3Sites [aria-pressed=true]')[0]?.scrollIntoView({inline:'nearest', block:'nearest'});
         frame(true);
@@ -271,16 +310,14 @@ $(function () {
     }
     $('#l3Zone').on('change', function () { const [site, area] = this.value.split('|'); go(this.value ? site : focus, area); });
     $('#l3Drag').on('click', () => { drag = moves() ? 'turn' : 'move'; showDrag(); });
-    $('#l3Layer').append(Object.entries(layers).map(([key, label]) => $('<option>').val(key).text(label))).on('change', function () { layer = this.value; collect(); due = true; });
+    $('#l3Layer').append(Object.entries(layers).map(([key, label]) => $('<option>').val(key).text(label))).val(layer).on('change', function () { layer = this.value; remember(); collect(); due = true; });
     stage.on('pointerover', '[data-id]', function (event) { if (event.pointerType === 'mouse') { hover = $(this).attr('data-id'); due = true; } })
         .on('pointerout', '[data-id]', () => { hover = null; due = true; })
         .on('focusin', '[data-id]', function () { hover = $(this).attr('data-id'); due = true; }).on('focusout', () => { hover = null; due = true; });
     $(document).on('lab:theme', () => { due = true; });
 
-    // Folded on a phone, where it would cover the model; always shown on a wide screen.
-    function unfold() { if (stage.width() >= 760) $('#l3Help').prop('open', true); }
-    unfold();
-    $(window).on('resize', unfold);
+    // On a phone the legend lies under the model: this button leads to it.
+    $('#l3ToHelp').on('click', () => $('#l3Help')[0].scrollIntoView({behavior:still ? 'auto' : 'smooth', block:'end'}));
 
     const fingers = new Map();
     let moved = 0, spin = 0, spread = 0, pan = false;
@@ -317,7 +354,12 @@ $(function () {
         if (!fingers.delete(event.pointerId) || fingers.size) return;
         stage.removeClass('is-turning');
         if (!still && moved >= 7) requestAnimationFrame(coast);
-    }).on('resize', () => { if (Lab.data) draw(); frame(); });
+    }).on('resize', () => {
+        // The browser bars come and go while scrolling: the view only changes with the size of the model.
+        if (!Lab.data || sized === stage.width() + 'x' + stage.height()) return;
+        draw();
+        frame();
+    });
     function coast() { if (fingers.size || Math.abs(spin) < .05) return; spin *= .93; turn(spin, 0); requestAnimationFrame(coast); }
     stage[0].addEventListener('wheel', event => { event.preventDefault(); zoom(Math.exp(-event.deltaY * .0015), event.clientX, event.clientY); }, {passive:false});
     stage.on('contextmenu', event => event.preventDefault());
@@ -333,14 +375,15 @@ $(function () {
 
     function draw() {
         tall = stage.width() < stage.height();
+        const size = stage.width() + 'x' + stage.height();
+        if (size !== sized && Lab.data.sites.length) { sized = size; arrange(); }
         places = layout();
         // Rebuild only when something appears, moves, stops or changes size.
-        const next = JSON.stringify([tall, ...places.map(site => [site.site, site.label, site.areas, site.things.map(({item, x, z}) => [item.id, item.label, !!isOn(item), x, z]),
+        const next = JSON.stringify([tall, shape, ...places.map(site => [site.site, site.label, site.areas, site.things.map(({item, x, z}) => [item.id, item.label, !!isOn(item), x, z]),
             site.towers.map(({host}) => [host.item.id, host.on, host.memory, host.cpus, [...host.placed, ...host.parked].map(item => [item.id, item.label, item.state, item.allocated])])])]);
         if (next !== signature) {
             const first = !signature;
             signature = next;
-            if (first && stage.width() < 760) focus = places[0].site;
             if (!places.some(site => site.site === focus && (!zone || site.areas.some(area => area.id === zone)))) { focus = null; zone = ''; }
             build();
             if (first) { world.addClass('is-new'); setTimeout(() => world.removeClass('is-new'), 2500); frame(); }
