@@ -1,0 +1,23 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+// One inventory request from the MCP server, read on the private socket.
+use Cowprod\DevMcp\LabMonitor\RemoteInventory;
+
+require dirname(__DIR__).'/vendor/autoload.php';
+ini_set('display_errors','0');
+ini_set('log_errors','1');
+try {
+    $line=fgets(STDIN,RemoteInventory::WIRE_BYTES+2);
+    if (!is_string($line) || strlen($line)>RemoteInventory::WIRE_BYTES || !str_ends_with($line,"\n"))
+        throw new RuntimeException('Demande illisible');
+    $request=json_decode($line,true,10,JSON_THROW_ON_ERROR);
+    $config=require '/etc/devmcp-admin/lab-monitor.php';
+    $config['history_key']=require '/etc/devmcp-admin/lab-monitor-history.php';
+    $answer=RemoteInventory::handle($config,is_array($request)?$request:[]);
+} catch (Throwable $error) {
+    error_log('Lab Monitor inventaire MCP : '.$error::class);
+    $answer=['ok'=>false,'error'=>'Demande illisible ou service indisponible.','changed'=>'Rien n’a été enregistré.'];
+}
+echo json_encode($answer,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE),"\n";

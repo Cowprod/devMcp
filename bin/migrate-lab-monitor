@@ -37,6 +37,12 @@ try {
         $business->exec(file_get_contents($migrations.'015_device_enrollment_creation_trace.sql'));
         $telemetry->exec(file_get_contents($migrations.'016_telemetry_structure.sql'));
         $business->exec(file_get_contents($migrations.'017_distributed_structure.sql'));
+        $business->exec(file_get_contents($migrations.'018_alert_rules.sql'));
+        $business->exec(file_get_contents($migrations.'019_service_alert_rules.sql'));
+        $business->exec(file_get_contents($migrations.'020_check.sql'));
+        $telemetry->exec(file_get_contents($migrations.'021_check_state.sql'));
+        $business->exec(file_get_contents($migrations.'022_check_alert_rules.sql'));
+        $business->exec(file_get_contents($migrations.'023_view.sql'));
     } finally {
         $business->query("SELECT RELEASE_LOCK('devmcp.lab-monitor.ddl')");
     }
