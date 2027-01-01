@@ -29,13 +29,14 @@ $initial=Topology::snapshot($aLabConfig,$tokens);
 header('Content-Security-Policy: default-src \'self\'; style-src \'self\'; img-src \'self\' data:; script-src \'self\'; connect-src \'self\'; object-src \'none\'; frame-ancestors \'none\'');
 $bDiscoveryConfigured=is_readable('/etc/devmcp-admin/lab-monitor-discovery.php');
 $bDiscovery=$bDiscoveryConfigured && !$bLabReadOnly;
+$aLabStyles=['topology.css'];
+$sLabLive='mapLive';
 require __DIR__.'/top.php';
 ?>
 <main class="container-fluid lab-topology px-3 px-xl-4 py-3">
     <div class="lab-heading d-flex align-items-center justify-content-between flex-wrap gap-2">
-        <h1 class="h3 mb-0">Lab Monitor</h1>
+        <h1 class="h3 mb-0">Carte du lab</h1>
         <div class="d-flex flex-wrap align-items-center gap-2">
-            <p id="mapLive" class="lab-live mb-0" role="status">Connexion…</p>
             <time id="mapUpdated" class="small lab-muted"></time>
             <a href="/lab-monitor/device-enrollments" class="btn btn-secondary btn-sm">
                 <i class="fa-solid fa-mobile-screen-button me-1" aria-hidden="true"></i> Appareils

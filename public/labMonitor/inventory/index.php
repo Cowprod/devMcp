@@ -108,7 +108,7 @@ if (!$bModal) require dirname(__DIR__).'/top.php';
     <nav class="d-flex flex-wrap gap-2 my-3" aria-label="Rubriques de l’inventaire">
         <?php foreach (Inventory::TABLES as $sName=>[,,$sLabel]): ?>
             <?php if ($sName==='planItem' || (($bEquipmentEdit || $bRelationScope) && $sName==='relation')) continue; ?>
-            <a class="btn btn-sm <?= $sName===$sSection?'btn-primary':'btn-secondary' ?>"
+            <a class="btn btn-sm btn-secondary"<?= $sName===$sSection?' aria-current="page"':'' ?>
                href="/lab-monitor/inventory?section=<?= h($sName) ?>"><?= h($sLabel) ?></a>
         <?php endforeach; ?>
     </nav>

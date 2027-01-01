@@ -35,7 +35,7 @@ final class Access
             return '/lab-monitor/topology';
 
         $path=explode('?',$target,2)[0];
-        return in_array($path,['/lab-monitor/','/lab-monitor/topology','/lab-monitor/inventory',
+        return in_array($path,['/lab-monitor/','/lab-monitor/topology','/lab-monitor/reservoirs','/lab-monitor/3d','/lab-monitor/inventory',
             '/lab-monitor/flows','/lab-monitor/plans','/lab-monitor/device-enrollments','/lab-monitor/location'],true)?$target:'/lab-monitor/topology';
     }
 }

@@ -65,9 +65,10 @@ final class AdminSessionTest extends TestCase
     public function testLabLoginReturnsToTheRequestedEditorAndRejectsExternalDestinations(): void
     {
         $edit='/lab-monitor/inventory?section=equipment&edit=v1.fixture';
-        foreach ([$edit=>$edit,'//example.invalid/redirect'=>'/lab-monitor/topology'] as $submitted=>$expected) {
+        foreach ([$edit=>$edit,'/lab-monitor/reservoirs'=>'/lab-monitor/reservoirs','/lab-monitor/3d'=>'/lab-monitor/3d','//example.invalid/redirect'=>'/lab-monitor/topology'] as $submitted=>$expected) {
             $guest=$this->request($edit);
             self::assertStringContainsString('action="/lab-monitor/login"',$guest['body']);
+            self::assertStringContainsString('class="lab-login"',$guest['body']);
             self::assertStringContainsString('value="'.htmlspecialchars($edit).'"',$guest['body']);
             preg_match('/name="csrf" value="([a-f0-9]+)"/',$guest['body'],$csrf);
             $login=$this->request('/lab-monitor/login',['username'=>'admin','password'=>'fixture-password',

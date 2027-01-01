@@ -22,17 +22,15 @@ if (($_SERVER['REQUEST_URI']??'')==='/lab-monitor/flows/stream') {
     exit;
 }
 $aFlux=Flows::snapshot($aLabConfig);
+$sLabLive='flowStatus';
 require __DIR__.'/top.php';
 ?>
 <main class="container py-4">
-    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
-        <h1 class="h2 mb-0">Flux du Lab</h1>
-        <span id="flowStatus" class="small" role="status">Connexion au flux…</span>
-    </div>
+    <h1 class="h2 mb-3">Flux du Lab</h1>
     <section class="mb-4" aria-labelledby="jobFlowsTitle">
         <h2 id="jobFlowsTitle" class="h4">Tâches devMCP</h2>
         <p>Du serveur central aux agents distants. Jusqu’à 120 tâches sur les dernières 24 heures.</p>
-        <div id="flowLanes" class="row g-3 mb-3"></div>
+        <div id="flowLanes" class="row gx-2 gy-3 mb-3"></div>
         <div class="input-group mb-3">
             <label class="input-group-text" for="flowTarget">Destination</label>
             <select class="form-select" id="flowTarget"><option value="">Toutes</option></select>
@@ -55,9 +53,9 @@ require __DIR__.'/top.php';
     <section aria-labelledby="trafficFlowsTitle">
         <h2 id="trafficFlowsTitle" class="h4">Collecte HTTPS reçue</h2>
         <p>Corps des requêtes de télémétrie authentifiées reçues par <?= htmlspecialchars($aFlux['centre']) ?> sur la dernière heure.</p>
-        <div class="row g-3" id="flowTraffic"></div>
+        <div class="row gx-2 gy-3" id="flowTraffic"></div>
     </section>
 </main>
-<script src="/lab-monitor/flows.js" defer></script>
+<script src="<?= $sVersion('flows.js') ?>" defer></script>
 </body>
 </html>

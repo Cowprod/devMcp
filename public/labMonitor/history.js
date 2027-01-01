@@ -14,19 +14,19 @@
     const number = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
     const clock = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     const definitions = [
-        ['cpu_percent', 'Utilisation CPU', '%', '#7afcd8', 1],
-        ['memory_used', 'RAM utilisée', 'Gio', '#a4b7ff', 1024 ** 3],
-        ['disk_free', 'Espace disque libre', 'Gio', '#ffbcdf', 1024 ** 3],
-        ['gpu_percent', 'Utilisation GPU', '%', '#b39bff', 1],
-        ['temp_celsius', 'Température mesurée', '°C', '#ffbd85', 1],
-        ['battery_percent', 'Batterie', '%', '#54ded1', 1],
-        ['battery_temperature_celsius', 'Température de la batterie', '°C', '#ffc5a0', 1],
+        ['cpu_percent', 'Utilisation CPU', '%', '--cpu', 1],
+        ['memory_used', 'RAM utilisée', 'Gio', '--ram', 1024 ** 3],
+        ['disk_free', 'Espace disque libre', 'Gio', '--disk', 1024 ** 3],
+        ['gpu_percent', 'Utilisation GPU', '%', '--violet', 1],
+        ['temp_celsius', 'Température mesurée', '°C', '--red', 1],
+        ['battery_percent', 'Batterie', '%', '--teal', 1],
+        ['battery_temperature_celsius', 'Température de la batterie', '°C', '--red', 1],
     ];
     let pending;
     let snapshot;
 
     function draw(series, data, metric) {
-        const [key, label, unit, color, divisor] = metric;
+        const [key, label, unit, ink, divisor] = metric;
         const { canvas, summary } = series;
         const points = data.points[key].map(([t, value, count]) => [t, value / divisor, count]);
         if (!points.length) {
@@ -46,7 +46,7 @@
         canvas.height = Math.round(height * ratio);
         const ctx = canvas.getContext('2d');
         ctx.scale(ratio, ratio);
-        const foreground = getComputedStyle(summary).color;
+        const style = getComputedStyle(summary), foreground = style.color, color = style.getPropertyValue(ink);
         const left = 44;
         const bottom = height - 25;
         const plotWidth = Math.max(1, width - left - 10);
@@ -171,5 +171,6 @@
     form.addEventListener('change', load);
     form.addEventListener('submit', event => { event.preventDefault(); });
     window.addEventListener('resize', render);
+    document.addEventListener('lab:theme', render);
     load();
 })();

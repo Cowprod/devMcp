@@ -16,10 +16,10 @@
     const states = {queued:'En file',preparing:'Préparation',leased:'Réservée',claimed:'Prise en charge',running:'En cours',
         succeeded:'Réussie',failed:'Échec',cancelled:'Annulée',expired:'Expirée',timed_out:'Délai dépassé',uncertain:'Indéterminée'};
     const palette = {
-        hosting:['#91a5bc','Hébergement VM',[]], physical:['#55d6a1','Connexion physique',[]],
-        virtual:['#7daaff','Liaison virtuelle',[4,4]], declared:['#bdc9d6','Relation déclarée',[2,5]],
-        observed:['#68e6cf','Appareil observé par ADB',[3,3]], traffic:['#c7a5ff','Collecte HTTPS',[5,5]],
-        work:['#64dcff','Tâche distribuée par devMCP',[10,7]],
+        hosting:['--soft','Hébergement VM',[]], physical:['--physical','Connexion physique',[]],
+        virtual:['--accent','Liaison virtuelle',[4,4]], declared:['--soft','Relation déclarée',[2,5]],
+        observed:['--observed','Appareil observé par ADB',[3,3]], traffic:['--traffic','Collecte HTTPS',[5,5]],
+        work:['--work','Tâche distribuée par devMCP',[10,7]],
     };
     const defaultPrefs = {sites:true,details:true,activity:true,telemetry:true,alerts:true,health:true,machines:true,storage:true,order:'sites-first',density:'normal',
         vm:true,peripherals:true,networks:true,metrics:true,offline:true,unmonitored:true,layer:'overview',zoom:100};
@@ -666,7 +666,7 @@
         legend.replaceChildren(...kinds.map(kind=>{
             const [color,name]=palette[kind]??palette.declared;
             const el=element('span','',name);
-            el.style.setProperty('--edge',color);
+            el.style.setProperty('--edge','var('+color+')');
             return el;
         }));
         if (!kinds.length && layer!=='none') legend.textContent='Aucun flux visible avec ces filtres.';
@@ -675,6 +675,8 @@
             legend.append(element('small','d-block w-100 lab-muted',number.format(bytes/1024)+' Kio de télémétrie reçus sur la dernière heure'));
         }
     }
+
+    document.addEventListener('lab:theme',()=>paintEdges(performance.now()));
 
     function scheduleEdgeMeasurement() {
         if (edgeFrame===null) edgeFrame=requestAnimationFrame(()=>{
@@ -718,17 +720,17 @@
 
     function paintEdges(now) {
         if (!scene?.width || !scene.height) return;
-        const ctx=canvas.getContext('2d');
+        const ctx=canvas.getContext('2d'), inks=getComputedStyle(document.documentElement);
         ctx.setTransform(scene.ratio,0,0,scene.ratio,0,0);
         ctx.clearRect(0,0,scene.width,scene.height);
         for (const {edge,x0,y0,x1,y1,mid} of geometry) {
-            const [color,,dash]=palette[edge.kind]??palette.declared;
+            const [ink,,dash]=palette[edge.kind]??palette.declared, color=inks.getPropertyValue(ink);
             const work=edge.kind==='work';
             ctx.lineCap=work?'round':'butt';
             ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(mid,y0);ctx.lineTo(mid,y1);ctx.lineTo(x1,y1);
             if (work) {
                 ctx.setLineDash([]);
-                ctx.strokeStyle='#122235';ctx.lineWidth=8;
+                ctx.strokeStyle=inks.getPropertyValue('--ground');ctx.lineWidth=8;
                 ctx.stroke();
             }
             ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=work?4:edge.animated?2.5:1.5;
@@ -770,17 +772,17 @@
     function renderHealth() {
         const items=devicesForSite(), count=items.length;
         const buckets=[
-            ['En ligne / ADB','#4ade9b',['En ligne','Connecté ADB']],
-            ['Hors ligne','#fb7185',['Hors ligne']],
-            ['En maintenance','#fbbf61',['En maintenance']],
-            ['Inconnus','#8296c0',['Inconnu']],
+            ['En ligne / ADB','var(--good)',['En ligne','Connecté ADB']],
+            ['Hors ligne','var(--bad)',['Hors ligne']],
+            ['En maintenance','var(--warn)',['En maintenance']],
+            ['Inconnus','var(--soft)',['Inconnu']],
         ];
         const legend=element('ul','lab-health-legend');
         let offset=0;
         const arcs=[];
         const states=items.map(item=>item.adbLive?'Connecté ADB':item.state);
         const slices=buckets.map(([label,color,statuses])=>[label,color,states.filter(state=>statuses.includes(state)).length]);
-        slices.push(['Non supervisés / autres','#405575',count-slices.reduce((sum,slice)=>sum+slice[2],0)]);
+        slices.push(['Non supervisés / autres','var(--line)',count-slices.reduce((sum,slice)=>sum+slice[2],0)]);
         for (const [label,color,matching] of slices) {
             const item=element('li','');
             const dot=element('span','lab-health-dot');
