@@ -1,0 +1,9 @@
+[Unit]
+Description=Relevé périodique des aaPanel pour devMCP Lab Monitor
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

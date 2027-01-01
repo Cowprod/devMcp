@@ -1,0 +1,22 @@
+[Unit]
+Description=Relevé en lecture seule des aaPanel pour devMCP Lab Monitor
+After=network-online.target
+ConditionPathExists=/opt/mcp-aapanel/config.yaml
+
+[Service]
+Type=oneshot
+# The MCP account already holds the panel keys; Lab Monitor only reads the published file.
+User=mcp-aapanel
+Group=www-data
+SupplementaryGroups=mcp-aapanel
+RuntimeDirectory=devmcp-lab-aapanel
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+TimeoutStartSec=5min
+Environment=AAPANEL_CONFIG_PATH=/opt/mcp-aapanel/config.yaml
+ExecStart=/opt/mcp-aapanel/venv/bin/python -I /usr/local/lib/devmcp-lab-aapanel/devmcp-lab-aapanel.py

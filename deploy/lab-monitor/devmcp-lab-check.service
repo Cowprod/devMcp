@@ -1,0 +1,18 @@
+[Unit]
+Description=Tests ping, port et URL de devMCP Lab Monitor
+After=mariadb.service network-online.target
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+UMask=0077
+# ping needs a raw socket, and nothing else.
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+TimeoutStartSec=240s
+ExecStart=/usr/bin/php /opt/devmcp-lab-monitor/current/bin/devmcp-lab-check
