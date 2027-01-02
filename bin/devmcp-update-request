@@ -48,7 +48,16 @@ if (file_exists($request) || is_link($request)) {
 
 // Trust this checkout for this Git invocation only. Resolve the upstream SHA
 // before accepting a request, and use no caller-supplied command arguments.
-exec('GIT_TERMINAL_PROMPT=0 /usr/bin/git -c safe.directory=/opt/devmcp -C /opt/devmcp ls-remote --exit-code origin refs/heads/main 2>/dev/null', $lines, $exitCode);
+// The repository may be private: use the SSH identity of this service first.
+foreach (['git@github.com:Cowprod/devMcp.git', 'origin'] as $source) {
+    $lines = [];
+    exec('GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"'
+        . ' /usr/bin/git -c safe.directory=/opt/devmcp -C /opt/devmcp ls-remote --exit-code ' . $source
+        . ' refs/heads/main 2>/dev/null', $lines, $exitCode);
+    if ($exitCode === 0) {
+        break;
+    }
+}
 if ($exitCode !== 0 || count($lines) !== 1
     || preg_match('/\A([a-f0-9]{40})\trefs\/heads\/main\z/', $lines[0], $match) !== 1) {
     fwrite(STDERR, "Cannot resolve requested revision\n");
