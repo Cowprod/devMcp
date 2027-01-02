@@ -109,8 +109,15 @@ fi
 # Fetch and validate the exact complete release before consuming the token.
 STAGING="$(mktemp -d)"
 trap 'rm -rf "$STAGING"; if [[ -n "${CERT_TMP:-}" ]]; then rm -f "$CERT_TMP"; fi' EXIT
-git -c core.hooksPath=/dev/null clone --quiet --no-checkout https://github.com/Cowprod/devMcp.git "$STAGING/repository"
-git -C "$STAGING/repository" -c core.hooksPath=/dev/null fetch --quiet origin "$AGENT_RELEASE"
+printf '{"token":"%s","want":"source"}' "$TOKEN" | curl --proto '=https' --silent --show-error --fail --max-time 120 \
+  --cacert "$CA_FILE" --header 'Content-Type: application/json' --data-binary @- \
+  --output "$STAGING/source.bundle" "$SERVER/v1/enrollment/redeem" || {
+  echo "ERROR: cannot retrieve the devMcp release from the central server" >&2; exit 1;
+}
+git init --quiet "$STAGING/repository"
+git -C "$STAGING/repository" remote add origin https://github.com/Cowprod/devMcp.git
+git -C "$STAGING/repository" -c core.hooksPath=/dev/null fetch --quiet --no-tags "$STAGING/source.bundle" +refs/heads/main:refs/remotes/origin/main
+rm -f -- "$STAGING/source.bundle"
 git -C "$STAGING/repository" -c core.hooksPath=/dev/null checkout --quiet --detach "$AGENT_RELEASE"
 SOURCE="$STAGING/repository"
 [[ "$(git -C "$SOURCE" rev-parse HEAD)" == "$AGENT_RELEASE" ]] || { echo 'Release mismatch' >&2; exit 1; }

@@ -54,8 +54,15 @@ echo "Preflight OK: macOS arm64, PHP $($php -r 'echo PHP_VERSION;'), Node $($nod
 staging="$(mktemp -d)";trap 'rm -rf "$staging"' EXIT
 /usr/bin/curl --insecure --proto '=https' --silent --show-error --fail --max-time 20 "$server/devmcp-ca.crt" -o "$staging/ca.pem"
 [[ "$(/usr/bin/shasum -a 256 "$staging/ca.pem" | /usr/bin/awk '{print $1}')" == "$cert_hash" ]] || { echo 'Central TLS certificate mismatch' >&2;exit 1; }
-/usr/bin/git -c core.hooksPath=/dev/null clone --quiet --no-checkout https://github.com/Cowprod/devMcp.git "$staging/source"
-/usr/bin/git -C "$staging/source" -c core.hooksPath=/dev/null fetch --quiet origin "$release"
+IFS= read -r token || true
+[[ "$token" =~ ^[a-f0-9]{64}$ ]] || { echo 'Invalid enrollment token' >&2;exit 2; }
+printf '{"token":"%s","want":"source"}' "$token" | /usr/bin/curl --proto '=https' --silent --show-error --fail --max-time 120 \
+  --cacert "$staging/ca.pem" --header 'Content-Type: application/json' --data-binary @- \
+  "$server/v1/enrollment/redeem" -o "$staging/source.bundle" || { echo 'Cannot retrieve the devMcp release from the central server' >&2;exit 1; }
+/usr/bin/git init --quiet "$staging/source"
+/usr/bin/git -C "$staging/source" remote add origin https://github.com/Cowprod/devMcp.git
+/usr/bin/git -C "$staging/source" -c core.hooksPath=/dev/null fetch --quiet --no-tags "$staging/source.bundle" +refs/heads/main:refs/remotes/origin/main
+rm -f "$staging/source.bundle"
 /usr/bin/git -C "$staging/source" -c core.hooksPath=/dev/null checkout --quiet --detach "$release"
 for file in bin/distributed-agent-macos.php bin/agent-control-macos.php bin/recover-macos-agent.php bin/agent-lab-monitor.php bin/agent-lab-sampler.php src/Project/RemoteProjectPackage.php src/Project/DeploymentConfiguration.php src/Project/RemoteProjectRuntime.php src/Project/NativeActions.php src/Project/NativeRuntime.php src/Project/MacTheme.php src/Project/ThemeInstaller.php src/Project/MacGitRelease.php src/Project/MacProjectRuntime.php src/Project/MacAgentJobControl.php src/Project/CordovaAndroidRuntime.php src/Project/MacAndroidRuntime.php src/Project/MobileBuildRetention.php src/Project/MobileReleaseIndex.php src/Project/MacSigningTeams.php src/Project/MacIosRuntime.php src/Project/MacCordovaIos.php src/Project/MacIosArtifactUpload.php; do "$php" -l "$staging/source/$file" >/dev/null;done
 "$node" --check "$staging/source/bin/devmcp-static-server.mjs"
@@ -63,8 +70,6 @@ for occupied in "$base/active" "$base/bundles/$release" "$account_home/Library/L
   [[ ! -e "$occupied" && ! -L "$occupied" ]] || { echo 'Installation path occupied; enrollment token not consumed' >&2;exit 1; }
 done
 "$php" "$staging/source/bin/configure-macos-launcher.php" "$base" --prepare
-IFS= read -r token || true
-[[ "$token" =~ ^[a-f0-9]{64}$ ]] || { echo 'Invalid enrollment token' >&2;exit 2; }
 printf '{"token":"%s"}' "$token" > "$staging/request.json";unset token
 /usr/bin/curl --proto '=https' --fail --silent --show-error --cacert "$staging/ca.pem" --header 'Content-Type: application/json' --data-binary "@$staging/request.json" "$server/v1/enrollment/redeem" -o "$staging/identity.json"
 "$php" -r '$i=json_decode(file_get_contents($argv[1]),true,16,JSON_THROW_ON_ERROR);if(!preg_match("/^[a-f0-9]{32}$/D",$i["machine_id"]??"")||!preg_match("/^[a-f0-9]{64}$/D",$i["credential"]??""))exit(1);' "$staging/identity.json"
