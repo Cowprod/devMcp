@@ -14,6 +14,7 @@ case "$phase" in
                 fi
             done' lint {} +
         /bin/sh -n deploy/self-update.sh
+        /bin/sh -n deploy/github-source.sh
         /bin/sh -n deploy/validate-update.sh
         echo 'Candidate syntax checks passed.'
         ;;
