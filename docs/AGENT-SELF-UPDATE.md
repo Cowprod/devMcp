@@ -136,3 +136,24 @@ relance manuelle ni nouvelle autorisation locale n'est requise.
   avant un mécanisme de mise à jour transactionnelle complet.
 - La connectivité sortante HTTPS vers GitHub doit être autorisée sur la
   machine cible.
+
+## Dépôt GitHub privé
+
+Seul le serveur central lit GitHub, avec l'identité SSH du compte `devmcp`
+(celle qui sert déjà aux projets privés). Aucun agent n'a besoin d'un accès.
+
+- `deploy/github-source.sh` récupère `main` en SSH, puis, à défaut, en HTTPS
+  anonyme. `/run/devmcp-update-source` indique la voie utilisée (`ssh` ou
+  `anonymous`).
+- Après chaque mise à jour, la version installée est publiée dans
+  `/var/lib/devmcp-source/main.bundle`, lisible par PHP-FPM seulement.
+- Les agents la demandent à `/v1/agent/job-result` (`queue: source-release`)
+  avec leur identité habituelle. Ils reçoivent donc la version installée et
+  contrôlée sur le serveur central, jamais une version plus récente.
+- `/var/lib/devmcp-source-served/<machine>.json` garde la date et la révision
+  du dernier téléchargement de chaque machine.
+- L'installation d'un nouvel agent passe par `/v1/enrollment/redeem` avec le
+  jeton d'invitation ; celui-ci n'est consommé qu'à l'enregistrement final.
+
+Avant de rendre le dépôt privé, vérifier que la voie est `ssh` et que chaque
+machine active figure dans ce dernier dossier.
