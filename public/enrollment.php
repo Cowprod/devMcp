@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Cowprod\DevMcp\Distributed\Enrollment\EnrollmentService;
+use Cowprod\DevMcp\Distributed\Protocol\SourceRelease;
 use Cowprod\DevMcp\Distributed\Registry\DatabaseConnection;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
@@ -25,7 +26,9 @@ try {
     }
     $body = file_get_contents('php://input', false, null, 0, 2049);
     $data = json_decode(is_string($body) ? $body : '', true, 4, JSON_THROW_ON_ERROR);
-    if (!is_array($data) || count($data) !== 1 || !is_string($data['token'] ?? null)) {
+    $wanted = is_array($data) ? ($data['want'] ?? null) : null;
+    if (!is_array($data) || count($data) !== ($wanted === null ? 1 : 2) || !is_string($data['token'] ?? null)
+        || !in_array($wanted, [null, 'source', 'installer-linux', 'installer-macos'], true)) {
         throw new RuntimeException('Invalid payload');
     }
     $path = getenv('DEVMCP_DISTRIBUTED_CONFIG');
@@ -41,6 +44,20 @@ try {
         (string) $config['writer_username'],
         (string) $config['writer_password']
     );
+    if ($wanted !== null) {
+        // The invitation stays valid: it is consumed only by the final enrollment.
+        if (!SourceRelease::invitationIsValid($db, $data['token'])) {
+            throw new RuntimeException('Enrollment invitation invalid or expired');
+        }
+        if ($wanted === 'source') {
+            (new SourceRelease())->send();
+        } else {
+            header('Content-Type: text/x-shellscript; charset=utf-8');
+            readfile(dirname(__DIR__) . '/deploy/distributed/'
+                . ($wanted === 'installer-macos' ? 'install-agent-macos.sh' : 'install-agent.sh'));
+        }
+        exit;
+    }
     $result = (new EnrollmentService($db,$config))->redeem($data['token']);
     echo json_encode($result, JSON_THROW_ON_ERROR);
 } catch (Throwable $error) {
