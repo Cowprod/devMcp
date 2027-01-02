@@ -138,7 +138,8 @@ cd /opt/devmcp
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "Tracked local modifications: abort" >&2; exit 1; }
 advance
 update_stage=git-fetch
-git fetch --no-tags origin main
+. /opt/devmcp/deploy/github-source.sh
+devmcp_source_fetch /opt/devmcp
 old=$(git rev-parse HEAD)
 new=$(git rev-parse refs/remotes/origin/main)
 if [ -n "$request_id" ] && [ "$requested_revision" != "$new" ]; then

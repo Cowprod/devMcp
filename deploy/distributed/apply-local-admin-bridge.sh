@@ -11,6 +11,7 @@ export GIT_CONFIG_VALUE_0=/opt/devmcp
 export GIT_CONFIG_KEY_1=safe.directory
 export GIT_CONFIG_VALUE_1=/opt/devmcp-admin
 
+. /opt/devmcp/deploy/github-source.sh
 for checkout in /opt/devmcp /opt/devmcp-admin; do
     [[ -d "$checkout/.git" ]] || { echo "Checkout Git absent : $checkout" >&2; exit 1; }
     [[ "$(git -C "$checkout" rev-parse --show-toplevel)" == "$checkout" ]] \
@@ -27,7 +28,15 @@ for checkout in /opt/devmcp /opt/devmcp-admin; do
         https://github.com/Cowprod/devMcp|https://github.com/Cowprod/devMcp.git|git@github.com:Cowprod/devMcp|git@github.com:Cowprod/devMcp.git) ;;
         *) echo "Dépôt inattendu : $checkout" >&2; exit 1;;
     esac
-    git -C "$checkout" fetch --no-tags origin main
+    if [[ "$checkout" == /opt/devmcp ]]; then
+        devmcp_source_fetch "$checkout"
+    else
+        # Same revision as the core checkout, without a second GitHub access.
+        release="$(mktemp)"
+        git -C /opt/devmcp bundle create --quiet "$release" refs/remotes/origin/main
+        git -C "$checkout" fetch --no-tags "$release" +refs/remotes/origin/main:refs/remotes/origin/main
+        rm -f -- "$release"
+    fi
     git -C "$checkout" merge-base --is-ancestor HEAD refs/remotes/origin/main \
         || { echo "Avance rapide impossible : $checkout" >&2; exit 1; }
     echo "Préflight OK: $checkout"
@@ -51,4 +60,5 @@ if systemctl is-active --quiet php8.3-fpm.service; then
     systemctl reload php8.3-fpm.service
 fi
 runuser -u www-data -- /usr/bin/php /opt/devmcp-admin/bin/devmcp-admin-read-api-check --check
+devmcp_source_publish /opt/devmcp || echo 'WARNING: release bundle for agents was not published' >&2
 echo "PASS - Code des deux installations synchronisé; admin web et ADB actualisés."

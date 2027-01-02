@@ -37,15 +37,40 @@ fi
 exec 9<>"$lock_path"
 flock -n 9 || { echo 'Update already running'; exit 0; }
 
+# Obtain main from the central server with the agent identity. The anonymous
+# GitHub source remains a fallback for centrals that do not publish it yet.
+fetch_source() {
+  local bundle="$root/.source.bundle"
+  rm -f -- "$bundle"
+  if php -r '
+    $config=require $argv[1];$out=fopen($argv[2],"xb");if(!is_resource($out))exit(1);
+    $request=curl_init(rtrim($config["central_url"],"/")."/v1/agent/job-result");
+    curl_setopt_array($request,[CURLOPT_POST=>true,CURLOPT_FILE=>$out,CURLOPT_TIMEOUT=>90,CURLOPT_CONNECTTIMEOUT=>10,
+      CURLOPT_POSTFIELDS=>json_encode(["protocol_version"=>1,"queue"=>"source-release","job_id"=>str_repeat("0",32),"result"=>["want"=>"main"]]),
+      CURLOPT_HTTPHEADER=>["Content-Type: application/json","Authorization: Bearer ".trim(file_get_contents($config["credential_file"])),"X-DevMcp-Machine: ".$config["machine_id"]],
+      CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_CAINFO=>$config["ca_file"],CURLOPT_FOLLOWLOCATION=>false]);
+    $ok=curl_exec($request);$code=curl_getinfo($request,CURLINFO_RESPONSE_CODE);fclose($out);exit($ok===true&&$code===200?0:1);
+  ' /etc/devmcp/agent.php "$bundle" 2>/dev/null &&
+    git -C "$checkout" -c core.hooksPath=/dev/null fetch --quiet --no-tags "$bundle" +refs/heads/main:refs/remotes/origin/main; then
+    rm -f -- "$bundle"
+    echo 'Source: central server'
+    return 0
+  fi
+  rm -f -- "$bundle"
+  echo 'Central source unavailable; trying GitHub' >&2
+  GIT_TERMINAL_PROMPT=0 git -C "$checkout" -c core.hooksPath=/dev/null fetch --quiet --no-tags origin main
+}
+
 if [[ ! -d "$checkout/.git" ]]; then
   [[ ! -e "$checkout" ]] || { echo 'Source directory occupied' >&2; exit 1; }
-  git -c core.hooksPath=/dev/null clone --quiet --single-branch --branch main -- "$repo" "$checkout"
+  git init --quiet "$checkout"
+  git -C "$checkout" remote add origin "$repo"
 fi
 [[ ! -L "$checkout" && "$(git -C "$checkout" config --get remote.origin.url)" == "$repo" ]] || {
   echo 'Unexpected Git source' >&2; exit 1;
 }
 [[ -z "$(git -C "$checkout" status --porcelain --untracked-files=no)" ]] || { echo 'Dirty checkout' >&2; exit 1; }
-git -C "$checkout" -c core.hooksPath=/dev/null fetch --quiet --no-tags origin main
+fetch_source
 target="$(git -C "$checkout" rev-parse refs/remotes/origin/main)"
 [[ "$target" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid Git revision' >&2; exit 1; }
 # A pinned SHA alone cannot prove that all files in a newly self-updated
@@ -56,9 +81,13 @@ if [[ -f "$marker" ]]; then
   current="$(cat "$marker")"
   [[ "$current" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid installed revision' >&2; exit 1; }
   if [[ "$current" != "$target" ]]; then
-    git -C "$checkout" merge-base --is-ancestor "$current" "$target" || {
-      echo 'Non fast-forward update refused' >&2; exit 1;
-    }
+    if ! git -C "$checkout" merge-base --is-ancestor "$current" "$target"; then
+      # The central release may lag behind a revision installed from GitHub.
+      git -C "$checkout" merge-base --is-ancestor "$target" "$current" || {
+        echo 'Non fast-forward update refused' >&2; exit 1;
+      }
+      target="$current"
+    fi
   fi
 fi
 git -C "$checkout" -c core.hooksPath=/dev/null checkout --quiet --detach "$target"

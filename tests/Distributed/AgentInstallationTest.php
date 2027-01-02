@@ -13,7 +13,10 @@ final class AgentInstallationTest extends TestCase
     {
         $sha=str_repeat('a',40);$token=str_repeat('b',64);$cert=str_repeat('c',64);
         $command=AgentInstallation::command($sha,'https://192.168.194.189',$cert,$token);
-        self::assertStringContainsString('/'.$sha.'/deploy/distributed/install-agent.sh',$command);
+        self::assertStringContainsString('"want":"installer-linux"',$command);
+        self::assertStringNotContainsString('github',$command);
+        // The token is sent only once the pinned certificate has been checked.
+        self::assertLessThan(strpos($command,$token),strpos($command,'sha256sum'));
         self::assertStringContainsString("--release '$sha'",$command);
         self::assertStringContainsString('--token-stdin',$command);
         self::assertStringNotContainsString('/main/',$command);
@@ -42,7 +45,8 @@ final class AgentInstallationTest extends TestCase
     {
         $sha=str_repeat('a',40);
         $command=AgentInstallation::command($sha,'https://192.168.194.189',str_repeat('c',64),str_repeat('b',64),'macos');
-        self::assertStringContainsString('/'.$sha.'/deploy/distributed/install-agent-macos.sh',$command);
+        self::assertStringContainsString('"want":"installer-macos"',$command);
+        self::assertStringNotContainsString('github',$command);
         self::assertStringNotContainsString('sudo -n bash',$command);
         self::assertStringContainsString("--release '$sha'",$command);
     }

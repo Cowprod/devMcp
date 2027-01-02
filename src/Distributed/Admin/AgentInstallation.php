@@ -44,20 +44,26 @@ final class AgentInstallation
             throw new RuntimeException('Agent install command inputs are invalid');
         }
         if (!in_array($os, ['linux', 'macos'], true)) throw new RuntimeException('Agent installation is unavailable for this OS');
+        // The installer comes from the central server, over its pinned certificate:
+        // the invitation token is never sent before that certificate is verified.
+        $hash = $os === 'macos' ? '/usr/bin/shasum -a 256' : 'sha256sum';
+        $fetch = 'd=$(mktemp -d) && curl --insecure --proto \'=https\' --fail --silent --show-error --max-time 20 '
+            . escapeshellarg($server . '/devmcp-ca.crt') . ' -o "$d/ca.pem" && test "$(' . $hash
+            . ' < "$d/ca.pem" | cut -d" " -f1)" = ' . escapeshellarg($certificateHash)
+            . ' && printf \'{"token":"%s","want":"installer-' . $os . '"}\' ' . escapeshellarg($token)
+            . ' | curl --proto \'=https\' --fail --silent --show-error --max-time 60 --cacert "$d/ca.pem"'
+            . ' --header \'Content-Type: application/json\' --data-binary @- '
+            . escapeshellarg($server . '/v1/enrollment/redeem') . ' -o "$d/install.sh" && ';
         if ($os === 'macos') {
-            $url = 'https://raw.githubusercontent.com/Cowprod/devMcp/' . $revision . '/deploy/distributed/install-agent-macos.sh';
-            return '{ tmp=$(mktemp) && curl --proto \'=https\' --tlsv1.2 --fail --silent --show-error --location '
-                . escapeshellarg($url) . ' -o "$tmp" && { printf \'%s\\n\' ' . escapeshellarg($token)
-                . ' | bash "$tmp" --server ' . escapeshellarg($server)
+            return '{ ' . $fetch . '{ printf \'%s\\n\' ' . escapeshellarg($token)
+                . ' | bash "$d/install.sh" --server ' . escapeshellarg($server)
                 . ' --cert-sha256 ' . escapeshellarg($certificateHash) . ' --release ' . escapeshellarg($revision)
-                . ' --token-stdin; }; rc=$?; rm -f "$tmp"; test "$rc" -eq 0; }';
+                . ' --token-stdin; }; rc=$?; rm -rf "$d"; test "$rc" -eq 0; }';
         }
-        $url = 'https://raw.githubusercontent.com/Cowprod/devMcp/' . $revision . '/deploy/distributed/install-agent.sh';
-        return 'sudo -v && { tmp=$(mktemp) && curl --proto \'=https\' --tlsv1.2 --fail --silent --show-error --location '
-            . escapeshellarg($url) . ' -o "$tmp" && { printf \'%s\\n\' ' . escapeshellarg($token)
-            . ' | sudo -n bash "$tmp" --server ' . escapeshellarg($server)
+        return 'sudo -v && { ' . $fetch . '{ printf \'%s\\n\' ' . escapeshellarg($token)
+            . ' | sudo -n bash "$d/install.sh" --server ' . escapeshellarg($server)
             . ' --cert-url ' . escapeshellarg($server . '/devmcp-ca.crt')
             . ' --cert-sha256 ' . escapeshellarg($certificateHash) . ' --release ' . escapeshellarg($revision)
-            . ' --token-stdin; }; rc=$?; rm -f "$tmp"; test "$rc" -eq 0; }';
+            . ' --token-stdin; }; rc=$?; rm -rf "$d"; test "$rc" -eq 0; }';
     }
 }

@@ -21,7 +21,8 @@ try {
     $iosUpload = is_array($payload) && in_array($payload['queue'] ?? null,['ios-artifact','mobile-artifact'],true);
     $projectQueue = is_array($payload) && ($payload['queue'] ?? null) === 'projects';
     $stopAck = is_array($payload) && ($payload['queue'] ?? null) === 'project-stop-ack';
-    if (!is_array($payload) || array_keys($payload) !== ($iosUpload ? ['protocol_version','queue','job_id','artifact','offset','data'] : (($projectQueue||$iosHeartbeat||$buildStart||$stopAck)
+    $sourceRelease = is_array($payload) && ($payload['queue'] ?? null) === 'source-release';
+    if (!is_array($payload) || array_keys($payload) !== ($iosUpload ? ['protocol_version','queue','job_id','artifact','offset','data'] : (($projectQueue||$iosHeartbeat||$buildStart||$stopAck||$sourceRelease)
         ? ['protocol_version','queue','job_id','result'] : ['protocol_version','job_id','result']))
         || $payload['protocol_version'] !== 1
         || !is_string($payload['job_id']) || !preg_match('/^[a-f0-9]{32}$/D', $payload['job_id'])
@@ -46,6 +47,13 @@ try {
     $db = DatabaseConnection::connect((string) ($config['dsn'] ?? ''),
         (string) ($config['writer_username'] ?? ''), (string) ($config['writer_password'] ?? ''));
     (new AgentAuthenticator($db))->authenticate($machineId, $matches[1], true);
+    if ($sourceRelease) {
+        (new AgentAuthenticator($db))->authenticate($machineId, $matches[1]);
+        $release = new \Cowprod\DevMcp\Distributed\Protocol\SourceRelease();
+        $release->send();
+        $release->record($machineId);
+        exit;
+    }
     if($stopAck){
         (new AgentAuthenticator($db))->authenticate($machineId,$matches[1]);
         (new \Cowprod\DevMcp\Project\RemoteProjectQueue($db,catalogueConfig:$config))->confirmStop($machineId,$payload['job_id'],$payload['result']);
